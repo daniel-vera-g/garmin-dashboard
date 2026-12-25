@@ -540,6 +540,35 @@ class TolerancesAndOverrides(unittest.TestCase):
         hs = M.hard_session(m, cfg(), sea, datetime.combine(today, time(9)))
         self.assertEqual(hs.opens, q.end + timedelta(hours=48))
 
+    def test_coach_marks_slow_looking_reps_as_subt(self):
+        """A treadmill under-reads the distance, so the reps look too slow to be sub-T."""
+        q = subt_session(3, [164, 165, 168], rep_pace=400)              # cap 165
+        self.assertEqual(M.classify([q], model(q), cfg(), season())[0].kind, "easy")
+        sea = season(sessions=[S.SessionOverride(q.day, kind="subt")])
+        s = M.classify([q], model(q), cfg(), sea)[0]
+        self.assertEqual((s.kind, s.title, s.status), ("subt", "Sub-T 3×1600", "act"))
+        self.assertEqual([r.within for r in s.reps], [True, True, False])    # the cap still judges
+        self.assertAlmostEqual(s.within_km, 3.2)
+        self.assertAlmostEqual(M.week_summary(MON, model(q), cfg(), sea, SUN_NIGHT).threshold.value, 3.2)
+
+    def test_coach_marks_a_fast_session_as_subt(self):
+        q = subt_session(3, [160, 161], rep_pace=200)
+        self.assertEqual(M.classify([q], model(q), cfg(), season())[0].kind, "speed")
+        s = M.classify([q], model(q), cfg(), season(sessions=[S.SessionOverride(q.day, kind="subt")]))[0]
+        self.assertEqual((s.kind, s.status), ("subt", "good"))
+        self.assertAlmostEqual(s.within_km, 3.2)
+
+    def test_subt_mark_finds_the_run_with_intervals(self):
+        easy, q = act(day=3, hour=7), subt_session(3, [160], rep_pace=400)
+        got = M.classify([easy, q], model(easy, q), cfg(), season(sessions=[S.SessionOverride(q.day, kind="subt")]))
+        self.assertEqual({s.act.id: s.kind == "subt" for s in got}, {easy.id: False, q.id: True})
+
+    def test_subt_mark_without_intervals_says_so(self):
+        run = act(day=3, laps=[lap(1, 5000, 1500, 160), lap(2, 5000, 1500, 160)])       # auto laps, not reps
+        s = M.classify([run], model(run), cfg(), season(sessions=[S.SessionOverride(run.day, kind="subt")]))[0]
+        self.assertEqual((s.kind, s.within_km, s.status), ("subt", 0.0, "none"))
+        self.assertIn("no intervals recorded", s.notes[0])
+
     def test_accepted_verdict_is_green_but_still_hard(self):
         q = subt_session(1, [168, 170], hour=18)
         sea = season(sessions=[S.SessionOverride(q.day, accept=True, note="close enough")])

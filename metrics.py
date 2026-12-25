@@ -152,32 +152,69 @@ def _rep_title(reps: list[Rep], label: str) -> str:
     return f"{label} {len(reps)} reps · {sum(dists) / 1000:.1f} km"
 
 
-def _apply_override(sessions: list[Session], o: S.SessionOverride, pace_tol: float = 3) -> None:
+def _rep_session(a: Activity, reps: list[Rep]) -> Session | None:
+    """A sub-T or speed session judged on its reps; None when no rep counts as either."""
+    sub = [r for r in reps if r.kind == "subt"]
+    spd = [r for r in reps if r.kind == "speed"]
+    if not (sub or spd):
+        return None
+    s = Session(a, "subt" if sub else "speed",
+                _rep_title(sub, "Sub-T") if sub else _rep_title(spd, "Speed"), reps)
+    s.within_km = sum(r.distance_m for r in sub if r.within) / 1000.0
+    s.over_km = sum(r.distance_m for r in sub if r.within is False) / 1000.0
+    if any(r.within is False for r in sub):
+        s.status = "act"
+    elif sub and all(r.within is None for r in sub):
+        s.status = "none"
+    elif any(r.near for r in sub):
+        s.status = "warn"                 # within the tolerance, not under the cap
+    else:
+        s.status = "good"
+    return s
+
+
+def _as_subt(s: Session, cfg: dict) -> None:
+    """The coach says this was sub-T. Its pace said otherwise, and the pace can be wrong
+    (a treadmill), so every recorded interval counts and is judged against the cap."""
+    read = _rep_session(s.act, reps_for(s.act, None, cfg)) if s.act.structured else None
+    s.notes = []                                  # they explained the old reading
+    if read:
+        s.title, s.reps, s.status = read.title, read.reps, read.status
+        s.within_km, s.over_km = read.within_km, read.over_km
+    else:
+        s.title, s.status = f"Sub-T {s.act.km:.1f} km", "none"
+        s.notes.append("no intervals recorded, so it adds no threshold km")
+    s.kind, s.hr_above = "subt", None
+
+
+def _apply_override(sessions: list[Session], o: S.SessionOverride, cfg: dict) -> None:
     """The coach's word on a session. Picks the day's run with reps (or the day's
     only session), optionally by part of its name, then reclassifies and/or
     accepts it. The reps and HRs stay visible; only the judgement changes."""
     day = [s for s in sessions if s.act.day == o.date
            and (not o.name or o.name.lower() in (s.act.name or "").lower())]
     target = next((s for s in day if s.reps), day[0] if len(day) == 1 else None)
+    if target is None and o.kind == "subt":        # its reps may have been dropped on pace
+        target = next((s for s in day if s.act.sport == "run" and s.act.structured), None)
     if target is None:
         return
     s = target
     s.coach = o.note
-    if o.kind and o.kind != s.kind:
+    if o.kind == "subt" and s.kind != "subt" and s.act.sport == "run":
+        _as_subt(s, cfg)
+    elif o.kind and o.kind not in ("subt", s.kind):
         if o.kind == "speed":
             for r in s.reps:
                 if r.kind == "subt":
                     r.kind, r.within, r.near = "speed", None, False
             s.title = _rep_title([r for r in s.reps if r.kind == "speed"], "Speed")
-        elif o.kind == "subt":
-            pass                                   # sub-T needs the cap check; keep the reps as read
         else:
             s.title = f"{o.kind.title()} {s.act.km:.1f} km"
-        if o.kind != "subt":
-            s.kind, s.within_km, s.over_km, s.status = o.kind, 0.0, 0.0, "good"
+        s.kind, s.within_km, s.over_km, s.status = o.kind, 0.0, 0.0, "good"
     if o.pace and s.kind == "speed":
         # speed reps are judged on pace against the planned band, not on HR
         fast, slow = o.pace
+        pace_tol = cfg.get("speed", {}).get("pace_tolerance_s", 3)
         for r in s.reps:
             if r.kind != "speed" or r.pace is None:
                 continue
@@ -226,22 +263,8 @@ def classify(acts: list[Activity], model: Model, cfg: dict, season: S.Season) ->
             continue
         if a.sport == "run":
             if a.structured and a.laps:
-                reps = reps_for(a, model.lt_pace_on(a.day), cfg)
-                sub = [r for r in reps if r.kind == "subt"]
-                spd = [r for r in reps if r.kind == "speed"]
-                if sub or spd:
-                    s = Session(a, "subt" if sub else "speed",
-                                _rep_title(sub, "Sub-T") if sub else _rep_title(spd, "Speed"), reps)
-                    s.within_km = sum(r.distance_m for r in sub if r.within) / 1000.0
-                    s.over_km = sum(r.distance_m for r in sub if r.within is False) / 1000.0
-                    if any(r.within is False for r in sub):
-                        s.status = "act"
-                    elif sub and all(r.within is None for r in sub):
-                        s.status = "none"
-                    elif any(r.near for r in sub):
-                        s.status = "warn"                 # within the tolerance, not under the cap
-                    else:
-                        s.status = "good"
+                s = _rep_session(a, reps_for(a, model.lt_pace_on(a.day), cfg))
+                if s:
                     out.append(s)
                     continue
             if a.id == long_id:
@@ -272,7 +295,7 @@ def classify(acts: list[Activity], model: Model, cfg: dict, season: S.Season) ->
             out.append(Session(a, "other", a.name or a.type.replace("_", " ").title()))
 
     for o in season.sessions:
-        _apply_override(out, o, cfg.get("speed", {}).get("pace_tolerance_s", 3))
+        _apply_override(out, o, cfg)
 
     # bike discipline needs the whole week's sessions
     bc = cfg["bike"]

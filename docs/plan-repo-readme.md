@@ -38,7 +38,7 @@ recovery = false
 
 [[session]]                   # only when the dashboard reads a session wrongly
 date = 2030-03-20
-kind = "speed"                # speed, subt, race or test: reclassifies the session
+kind = "speed"                # speed, subt, race or test: what the session really was
 pace = "3:35-3:42"            # planned rep pace; speed reps are then judged on pace
 accept = true                 # the verdict is fine as it is
 note = "planned change"       # up to 200 characters
@@ -59,7 +59,11 @@ ftp_w = 250                   # own test result only, never Garmin's estimate
 ```
 
 - A `[[session]]` needs `kind`, `accept` or `pace`. An entry with only a note is ignored.
+- `kind = "subt"`: every recorded interval counts, whatever its pace, and is judged against
+  the HR cap. Use it when the watch misread the pace, for example on a treadmill.
 - `threshold` km counts sub-threshold rep distance only, at or under the HR cap.
+- `run_km` is judged against **all** running of the week, races included. In a race week,
+  add the race distance.
 
 ## Settings an update may change
 

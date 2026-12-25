@@ -78,6 +78,7 @@ targets, dates) are never part of a decision here - they live in the config.
 | Decision | By | Why |
 |---|---|---|
 | The coach can reclassify a session or accept its verdict (`[[session]]`) | Owner | Planned changes (a fast session instead of sub-T) shouldn't read as failures |
+| `kind = "subt"` counts every recorded interval, whatever its pace, and still judges it against the cap | Default (v2.0.1) | The pace can be wrong (a treadmill), the HR cap is the rule. A run without intervals says so instead of counting |
 | A reclassified or accepted hard session still starts the 48 h window | Default | It was still a hard session for the body |
 | Cap tolerance: reps within `cap_tolerance_bpm` count as within cap, shown amber with their own alert | Owner | A rep 2–3 bpm over the cap isn't the same as 10 over |
 | `threshold_tolerance` widens the band both ways; 0 keeps "judged as written" | Owner | Same idea for weekly targets |
