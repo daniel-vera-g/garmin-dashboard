@@ -5,6 +5,35 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 features, **patch** = fixes. The running version is shown in the dashboard header.
 How to release: [docs/releasing.md](docs/releasing.md).
 
+## [2.0.0] - 2026-12-25
+
+The dashboard is online only, and the training plan lives in its own private repo that the
+coach can write to, also from a phone.
+
+### Changed
+- **Needs action:** the config moves to a private "plan repo". Run `./run.sh setup-plan`
+  once; it creates the repo from `private/config.toml` and gives the job read-only access.
+  The secret `DASHBOARD_CONFIG_TOML` is no longer used.
+- **Coach updates** are small files in the plan repo's `updates/` folder. Every run applies
+  them on top of the config, newest last; deleting a file undoes it. No upload, no pasting.
+- The **Coach** popup is now on the hosted page: missing targets, how the last update went,
+  and a prompt that repeats no targets or caps.
+- `./run.sh login` also uploads the Garmin tokens (before: `hosted-secrets`).
+
+### Added
+- The header shows which date the plan is from. Values an update couldn't change appear as
+  an alert and in the Coach popup.
+- `./run.sh plan` and `./run.sh preview` for development.
+
+### Removed
+- The local dashboard: `serve.py`, the Sync button, the login service (`install`,
+  `uninstall`, `status`), pasting answers into the page, and the config keys `[app] host`,
+  `port` and `auto_sync_hours`. Before updating, run `./run.sh uninstall` once.
+- `build_dashboard.py --hosted`: every build is the hosted one.
+
+### Fixed
+- The job no longer prints a traceback, which could quote config values, when a build fails.
+
 ## [1.3.1] - 2026-12-25
 
 ### Fixed
