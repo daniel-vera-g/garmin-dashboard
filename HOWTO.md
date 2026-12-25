@@ -41,14 +41,17 @@ a target. Phases and gym targets are still edited by hand (or ask Claude).
 
 ## Alerts
 
-Open **Alerts** to see what needs attention. **✓** marks an alert as viewed: it moves
-down, greys out and leaves the counts. Click it again to undo. An alert whose wording
-changes (new numbers) shows up as new again. Viewed marks are kept in this browser.
+**Needs attention** sits next to the week on Today. *Act now* is always open; *Drifting*
+folds away while something more urgent is there. A problem that happened several times
+is one entry with every day listed, and one thing to do about it (the → line). **✓**
+marks an entry as viewed: it moves to *Viewed* and leaves the counts; click it again to
+undo. An entry whose wording changes (new numbers, one more day) shows up as new again.
+Viewed marks and opened sections are kept in this browser.
 
 ## Version
 
-The header shows the running version (e.g. `v1.1.0`); what changed in each version is in
-[CHANGELOG.md](CHANGELOG.md).
+The bottom of every page shows the running version (e.g. `v1.4.0`); what changed in each
+version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Common changes
 
@@ -69,12 +72,22 @@ Changes show up on the next sync, or instantly with `./run.sh build`.
 
 # Reading the dashboard
 
-**Colours mean action.** The dot next to a metric is its status: green on target,
-amber drifting, red act now, grey **no data** (never "neutral"). A metric with nothing
-to judge - a baseline like your 30-day resting HR - has no dot. A count still in
-progress (run days, solid nights, gym) shows a bar instead, and turns green once
-reached or amber once it can't be reached any more. Every amber or red item in
-**Alerts** says what to do. Arrows show the change against the same point last week.
+Three pages: **Today** answers "can I go hard, how is the week, what needs attention",
+**Season** shows the plan against what you ran, **Health** the trends of your body
+signals. The top line has the week, the phase, the next main race and how old the data is.
+
+**Colours mean action, and every colour has its own shape:** green disc = on target,
+amber triangle = drifting, red diamond = act now, hollow ring = **no data** (never
+"neutral"). Nothing to judge yet - a count still in progress, a baseline - has no mark;
+it turns green once reached and amber once it can't be reached any more. Everything
+amber or red also appears under **Needs attention** with what to do.
+
+**Bars show where the limits are.** The faint green, amber and red stretches are the
+rule; the marker (a reading) or the blue fill (an amount that grows) is you. Only the
+stretch you're judged by lights up.
+
+**Tap a line for the rule behind it** and the value at the same point last week. Hover
+or tap a bar in a chart for its numbers.
 
 Readiness follows Garmin's level: High/Prime/Moderate green, Low amber, Poor red.
 Sleep history uses Garmin's own verdict for that component.
@@ -83,11 +96,15 @@ Sleep history uses Garmin's own verdict for that component.
 once (bike hours, over-cap km, too much running). Falling short only flags when the
 week is over, or once the target can no longer be reached (run days).
 
-## Hard session: OPEN / CLOSED
+## Hard session: open or closed
 
-OPEN only when all five checks pass: readiness not POOR; the last two nights solid;
+The big field on top: **green = open, blue = closed**, grey = a reading is missing. The
+five checks are lanes. A lane that reaches the finish line passes; one that falls short
+shows how far along it is (hours waited, recovery time still to run off).
+
+Open only when all five checks pass: readiness not POOR; the last two nights solid;
 24 h since the last sub-T session within cap; 48 h since an over-cap session, a race
-or a test; Garmin's recovery time at or under 24 h. When CLOSED it names what failed
+or a test; Garmin's recovery time at or under 24 h. When closed it names what failed
 and the **earliest** it can open - a lower bound, since sleep and readiness can't be
 predicted.
 
@@ -111,16 +128,22 @@ How reps are recognised:
   Everything else is sub-T - so a single rep run too hard is still judged against the
   cap rather than excused as speed.
 
-## The weekly card
+## This week
 
-Grouped as **Running** (threshold km, run km, run days, long run, easy-run HR),
-**Bike** (hours, run share, discipline, threshold minutes), **Sleep** (solid nights,
-bedtime) and **Load & gym** (ACWR, gym sessions).
+One column per day: the height is time, the colour the kind of session, the number
+running km, the mark below it the night before. A mark on a block is that session's
+verdict; tap the block to open the session. The heading says what is left of the
+running target and how much that is per day.
+
+**All targets** below holds the rest, in four groups that show their verdicts while
+closed: **Running** (run days, easy runs, long run), **Load and gym** (load ratio, gym
+sessions), **Sleep and recovery** (solid nights, bedtime, HRV, sleep history) and
+**Bike** (hours, running share, discipline, threshold time).
 
 - **Long run** - the week's longest unstructured run of an hour or more, judged on
   its average HR.
-- **Easy-run HR** - two rules, both shown with ✓ / ✗: average HR at or under the
-  cap, and under 10 % of the time above it. Either failing makes the cell red; the
+- **Easy-run HR** - two rules, each on its own line: average HR at or under the
+  cap, and under 10 % of the time above it. Either failing makes the line red; the
   failing part is the red number. The share is what catches a run where a walk at
   the end hides HR drifting up.
 - **Run share** - running km against bike km converted to running (flat and hilly
@@ -130,23 +153,31 @@ bedtime) and **Load & gym** (ACWR, gym sessions).
   easy ride above the HR cap, or a ride over the distance cap.
 - **Bike threshold** - minutes at or above the threshold share of FTP (30-s smoothed
   power). Never added to threshold km. Grey until you set your own FTP.
-- **ACWR** - Garmin's own acute and chronic load. Amber when above the band for two
+- **Load ratio** (ACWR) - Garmin's own acute load divided by its chronic load. Amber when above the band for two
   weeks running.
 
-## Trends (12 weeks, this week highlighted)
+## The last 12 weeks
 
+- **Threshold km** and **running km** per week against each week's target.
 - **Pace at fixed HR** - pace while HR sits in the window, first 10 minutes ignored.
   Runs that are warm, hilly, indoor, have no reliable weather, or come within 24 h of
   a quality session are drawn grey and left out of the trend line - tired legs would
   otherwise read as lost fitness. Faster is up.
-- **Bedtime + sleep score** and **HRV + ACWR** are each two stacked panels: two
-  measures with different units never share one axis.
+- **Threshold pace** - Garmin's estimate over time.
 
 ## Season
 
-Plan is drawn as outlined bars, actual running km as solid bars on top - a solid bar
-above its outline is a week over plan. The strip above the chart shows the phases;
-hover or tap a segment for its name and dates. On a phone, swipe the chart sideways.
+Every week is one column: the pale bar is the plan, the white bar what you ran. A white
+bar above the pale one is a week over plan. Flags are races (brighter = main race), the
+strip underneath the phases, the small arrow today. Hover or tap for the numbers.
+**Phase by phase** lists the weeks behind it, with the same limits as on Today.
+
+## Health
+
+Ninety days per signal: faint dots are single days, the line is the 7-day average, the
+shaded band or dashed line is what's normal or needed for you. The mark next to each
+title judges the current average, not one night. HRV is compared with Garmin's own
+baseline here, while Today uses your own range from the config.
 
 ## Missing data
 

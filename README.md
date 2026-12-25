@@ -3,9 +3,13 @@
 A personal training dashboard built from Garmin Connect data. Three static pages,
 rendered by a small Python pipeline and served locally:
 
-- **Home** - is a hard session OK today, did the quality land, where am I drifting
-- **Season** - race timeline with countdowns, running km planned vs actual by phase
-- **Health** - resting HR, sleep stages, HRV against Garmin's own baseline
+- **Today** - is a hard session OK, how is the week going, what needs attention
+- **Season** - countdown, every week planned vs run, phases and races
+- **Health** - HRV, resting HR, sleep and load as trends against what's normal for you
+
+![The dashboard on a phone: hard session closed, open, the season, health in dark mode](docs/screenshots/phones.png)
+
+*Made-up data (`python -m tests.demo`).*
 
 Day to day use and how to read the numbers: **[HOWTO.md](HOWTO.md)**. This file is the reference.
 
@@ -87,14 +91,15 @@ dashboard's **Coach** popup.
 garmin_sync.py       incremental, whitelisted pull -> data/cache/
 model.py             cache -> typed objects; unit quirks fixed here
 metrics.py           every spec rule as a pure function
-charts.py            inline-SVG chart primitives
+charts.py            gauges and charts as plain HTML + inline SVG
 build_dashboard.py   renders dashboard.html, season.html, health.html
+assets/              page.css, page.js, keep.js - written into each page at build time
 settings.py          reads private/config.toml (defaults = config.example.toml)
 serve.py             localhost server for the pages, the Sync button and the coach update
 coach.py             what the plan is missing, the coach prompt, merging the answer
 run.sh               all commands, including the launchd login agent
 VERSION, CHANGELOG.md  release version and per-release changes (docs/releasing.md)
-tests/               unittest suite on synthetic data
+tests/               unittest suite on synthetic data; tests/demo.py builds a demo season
 ```
 
 ## Disclaimer and license

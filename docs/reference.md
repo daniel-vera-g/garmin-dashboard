@@ -42,6 +42,9 @@ Working knowledge that isn't obvious from the code.
 - Larger changes: work on a branch in a worktree (`.worktrees/<name>`, excluded via
   `.git/info/exclude`, `.venv` symlinked) so the live service on :8765 keeps running.
 - Preview a worktree build on another port: `serve.py --no-browser --port 8766`.
+- Look at a design change without real data: `python -m tests.demo OUT_DIR` builds the
+  pages from a made-up season (`--open` for an open gate, `--hosted` for the hosted
+  copy). Screenshots for a PR come from there, never from the live dashboard.
 - Before every commit: `./run.sh test` and a grep of staged files for personal values.
 - After changing `serve.py`: nothing to do — the login agent
   (`DASHBOARD_RESTART_ON_CHANGE=1`) exits within ~5 s and launchd starts the new code.

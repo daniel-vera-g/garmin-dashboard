@@ -46,12 +46,12 @@ targets, dates) are never part of a decision here - they live in the config.
 
 | Decision | By |
 |---|---|
-| Dot = verdict: green on target, amber drifting, red act now, grey **no data only**; no dot when nothing to judge; progress bar for counts in progress | Owner feedback |
+| Dot = verdict: green on target, amber drifting, red act now, grey **no data only**; no dot when nothing to judge; progress bar for counts in progress (shapes added in v1.4.0) | Owner feedback |
 | Weekly card grouped Running · Bike · Sleep · Load & gym | Owner feedback |
 | The coloured number must be the judged number (easy-run HR shows both rules ✓/✗) | Owner feedback |
 | Five hard-session checks always visible; no secondary "now" line | Owner |
-| Alerts collapsible, closed by default, state remembered | Owner |
-| Season chart: plan as outline bars, phases in their own strip | Owner feedback |
+| Alerts collapsible, closed by default, state remembered (v1.4.0: *act now* always open) | Owner |
+| Season chart: plan as outline bars (v1.4.0: pale bars), phases in their own strip | Owner feedback |
 
 ## Review fixes
 
@@ -88,7 +88,7 @@ targets, dates) are never part of a decision here - they live in the config.
 | `threshold_tolerance` widens the band both ways; 0 keeps "judged as written" | Owner | Same idea for weekly targets |
 | One prompt asks for everything; the answer may set any coach-set key, type-checked | Owner | The coach knows more than the dashboard asks for |
 | Alerts can be marked viewed, per browser, keyed by their text | Owner | Acknowledge without hiding a new problem |
-| Semantic-versioned releases with a changelog; version in the header | Owner | Track what changed and check features |
+| Semantic-versioned releases with a changelog; version in the header (v1.4.0: at the bottom of the page) | Owner | Track what changed and check features |
 
 ## Three-level bands (v1.2.0)
 
@@ -116,3 +116,46 @@ targets, dates) are never part of a decision here - they live in the config.
 | `/` redirects to `/dashboard` via `_redirects` (v1.3.1) instead of renaming the page | Default | The build's page names and nav stay the same for local and hosted |
 | Plan updates reach the hosted copy only via `./run.sh hosted-secrets` (for now) | Open, [#3](https://github.com/daniel-vera-g/garmin-dashboard/issues/3) | Better design deferred to its own session |
 
+## Look and layout (v1.4.0)
+
+Goal ([#4](https://github.com/daniel-vera-g/garmin-dashboard/issues/4)): the state of
+things reads in a few seconds on a phone, the reasons are one tap away.
+
+**Order of a page.** One question answered in the coloured field on top, then what is
+going on, then everything else. Today: *can I go hard?* → the week and what needs
+attention → all targets → sessions → the last 12 weeks.
+
+**The idea behind the look** is a running track: a flat coloured field, five lanes, a
+finish line, condensed numerals like on a race bib. Sections are separated by space and
+hairlines, not boxes in boxes; that, more than anything, is what made it feel cramped.
+
+| Decision | By | Why |
+|---|---|---|
+| The gate's colour is blue / green, not red / green | Default | Closed is the normal state on most days, not an error; red stays reserved for "act now" |
+| Checks as lanes with progress (`Check.progress`) | Default | "How close" is what you want to know when it's closed |
+| Status = shape + colour (disc, triangle, diamond, ring), with a text label for screen readers | Default | Readable without colour vision and in small sizes |
+| Gauges show the limits as zones; only the judged zone lights up | Default | Replaces "8-12, amber from ..." text; a week in progress must not glow red |
+| Zones come from the same place as the verdicts (`metrics.band_zones` next to `band_verdict`); a test compares them | Default | Two sources would drift apart |
+| Numbers in the colour of their verdict only when amber or red | Owner rule kept | The coloured number is the judged number |
+| Five checks always visible | Owner rule kept | |
+| Alerts: *act now* open, *drifting* folded when there is something to act on. Replaces "closed by default" | Default, changes an owner rule | Issue #4 asks for what needs attention at a glance |
+| Repeated alerts grouped into one entry with one action | Issue #4 | Six easy runs over the cap are one habit to change, not six messages |
+| Trends judge the 7-day average (30 for sleep length), single days are faint dots | Issue #4 | One bad night isn't a trend |
+| Sleep score has no verdict on Health | Default | No target for its average is configured; the nights below the solid score are marked |
+| Week strip: blue ramp for running (easy, long, quality), greys for everything else | Default | Running is what the plan counts; the ramp was checked for contrast and colour blindness in light and dark |
+| System fonts only: a condensed face for figures (Avenir Next Condensed on Apple, Roboto Condensed on Android), the system face for text | Default | Nothing is loaded from elsewhere |
+| Charts: HTML bars in percent, SVG lines with fixed stroke width | Default | Text and lines keep their size on every screen; the old charts shrank on phones |
+| Open sections restored before the first paint (`assets/keep.js`) | Default | No layout shift |
+| `assets/` written into the pages at build time | Default | CSS and JS can be edited and checked as files, the output stays one file per page |
+
+**Colour contrast** (WCAG): text at least 4.5:1 in both modes; marks at least 3:1 except
+amber on white (2.1:1), which is why amber always has its own shape and dark text.
+
+Before and after, with made-up data:
+
+![Before](screenshots/before.png)
+
+![After](screenshots/after.png)
+
+More: [phones](screenshots/phones.png), [season](screenshots/season.png),
+[health](screenshots/health.png).
