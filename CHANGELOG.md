@@ -5,6 +5,12 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 features, **patch** = fixes. The running version is shown in the dashboard header.
 How to release: [docs/releasing.md](docs/releasing.md).
 
+## [1.3.1] - 2026-12-25
+
+### Fixed
+- Hosted copy: the bare address (`https://<host>/`) now redirects to the dashboard;
+  the build writes `dashboard.html`, not `index.html`, so `/` showed the old placeholder.
+
 ## [1.3.0] - 2026-12-25
 
 ### Added

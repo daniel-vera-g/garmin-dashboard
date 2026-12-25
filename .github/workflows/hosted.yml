@@ -103,6 +103,7 @@ jobs:
         run: |
           python build_dashboard.py --hosted --out public > /dev/null
           printf '/*\n  X-Robots-Tag: noindex, nofollow\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n' > public/_headers
+          printf '/  /dashboard  302\n' > public/_redirects   # the build has no index.html
 
       - name: Encrypt cache
         env:

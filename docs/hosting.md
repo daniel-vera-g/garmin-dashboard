@@ -68,7 +68,8 @@ leaves `<user>.github.io` open. The deployment artifact would also be downloadab
      `Europe/Berlin` - "today", weeks and clock times use it) and `HOSTED_ENABLED` = `true`;
    - then on the Mac: `./run.sh hosted-secrets` (config, Garmin tokens, and a random
      `CACHE_KEY` the first time).
-5. **First run:** `gh workflow run hosted.yml`, then open `https://<host>`.
+5. **First run:** `gh workflow run hosted.yml`, then open `https://<host>` (a `_redirects`
+   file sends `/` to the dashboard page; the build has no `index.html`).
 
 ## Day to day
 
