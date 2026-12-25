@@ -314,15 +314,6 @@ class Metric:
     zones: list[Zone] = field(default_factory=list)   # what the gauge draws; [] = nothing to judge against
 
 
-def _direction(cur: float | None, prev: float | None) -> str:
-    if cur is None or prev is None:
-        return ""
-    if prev == 0:
-        return "↑" if cur > 0 else "→"
-    ch = (cur - prev) / abs(prev)
-    return "↑" if ch > 0.05 else ("↓" if ch < -0.05 else "→")
-
-
 def run_equiv_km(a: Activity, cfg: dict) -> float:
     bc = cfg["bike"]
     epk = a.elev_per_km or 0.0

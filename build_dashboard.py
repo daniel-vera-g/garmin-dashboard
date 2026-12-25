@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Render dashboard.html (home), season.html and health.html from data/cache/.
 
-Every metric shows actual, target and direction; amber and red always come with
-a line saying what to do; missing data is shown as missing. Never rendered
-anywhere: VO2 max, race predictor, training status, endurance/hill score,
-performance condition, body battery, LT heart rate, Garmin FTP.
+Every judged value shows where it sits against its target and explains its rule on
+tap; amber and red always come with a line saying what to do; missing data is shown
+as missing. Never rendered anywhere: VO2 max, race predictor, training status,
+endurance/hill score, performance condition, body battery, LT heart rate, Garmin FTP.
+
+The look lives in assets/page.css and assets/page.js; both are inlined, so each page
+is one self-contained file. Why it looks the way it does: docs/design.md.
 """
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import json
 import statistics
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from html import escape
 from pathlib import Path
 
@@ -23,6 +27,7 @@ import settings as S
 from model import Model, load_model
 
 ROOT = Path(__file__).parent
+ASSETS = ROOT / "assets"
 
 
 def version() -> str:
@@ -30,8 +35,10 @@ def version() -> str:
         return (ROOT / "VERSION").read_text().strip()
     except OSError:
         return "dev"
+
+
 DASH = "–"
-NAV = [("home", "Home", "dashboard.html"), ("season", "Season", "season.html"),
+NAV = [("home", "Today", "dashboard.html"), ("season", "Season", "season.html"),
        ("health", "Health", "health.html")]
 
 
@@ -50,6 +57,14 @@ def hmin(sec: float | None) -> str:
         return DASH
     m = int(round(sec / 60))
     return f"{m // 60}:{m % 60:02d}"
+
+
+def hmin_s(sec: float | None) -> str:
+    """A race result: 39:12 or 1:26:30."""
+    if not sec:
+        return DASH
+    s = int(round(sec))
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else mmss(s)
 
 
 def clock(dt: datetime | None) -> str:
@@ -81,10 +96,6 @@ def countdown(days: int) -> str:
     return f"{round(days / 7)} wks"
 
 
-def arrow(cur: float | None, prev: float | None) -> str:
-    return M._direction(cur, prev)
-
-
 def week_label(season: S.Season, wk: date) -> str:
     n = season.week_number(wk)
     return f"W{n}" if n else f"{wk:%d.%m}"
@@ -97,250 +108,354 @@ STATUS_LABEL = {"good": "on target", "warn": "drifting", "act": "act now", "none
 shown = M.shown
 
 
-def cell(label: str, value: str, target: str = "", status: str = "neutral",
-         direction: str = "", sub: str = "", progress: tuple[float, float | None] | None = None,
-         split: bool = False, key: str = "") -> str:
-    """One metric. The dot is its status: green on target, amber drifting, red act
-    now, grey no data. A metric with nothing to judge yet has no dot; a count that
-    is still in progress shows a bar instead, coloured once it's decided."""
-    dot = f'<i class="dot" title="{STATUS_LABEL[status]}"></i>' if status in STATUS_LABEL else ""
-    words = {"\u2191": "up on last week", "\u2193": "down on last week", "\u2192": "same as last week"}
-    d = (f'<span class="m-d" title="{words.get(direction, "")}" aria-label="{words.get(direction, "")}">'
-         f'{direction}</span>' if direction else "")
-    t = f'<span class="m-t">{target}</span>' if target else ""
-    s = f'<div class="m-s">{sub}</div>' if sub else ""
-    bar = ""
-    if progress is not None and progress[1]:
-        pct = min(progress[0] / progress[1] * 100, 100)
-        bar = f'<div class="mprog"><i style="width:{pct:.0f}%"></i></div>'
-    # split: the value holds several judged parts, each coloured on its own
-    v = f' data-v="{key}"' if key else ""            # the verdict key its alert carries
-    return (f'<div class="m st-{status}"{v}><div class="m-l">{dot}{label}</div>'
-            f'<div class="m-v{" split" if split else ""}">{value}{t}{d}</div>{bar}{s}</div>')
+def icon(status: str) -> str:
+    """The verdict as a shape and a colour: green disc, amber triangle, red diamond,
+    hollow ring for no data. Nothing to judge (yet): an empty slot."""
+    label = STATUS_LABEL.get(status)
+    return (f'<i class="ic ic-{status}" role="img" aria-label="{label}" title="{label}"></i>' if label
+            else '<i class="ic"></i>')
 
 
-def group(title: str, body: str, cls: str = "") -> str:
-    return f'<div class="grp {cls}"><div class="grp-h">{title}</div>{body}</div>'
+def num(value: str, rest: str = "") -> str:
+    return f'<b>{value}</b>{f" <span>{rest}</span>" if rest else ""}'
+
+
+def row(key: str, label: str, value: str, status: str, rule: str, gauge: str = "", note: str = "",
+        prev: str = "", cls: str = "") -> str:
+    """One target: verdict, value, where it sits on its scale. Opening it shows the
+    rule behind the colour. data-v is the verdict key its alert carries."""
+    v = f' data-v="{key}"' if key else ""
+    before = f"<p>Same point last week: {prev}.</p>" if prev and prev != DASH else ""
+    return (f'<details class="row {cls} st-{status}"{v}><summary>{icon(status)}'
+            f'<span class="r-l">{label}{f"<small>{note}</small>" if note else ""}</span>'
+            f'<span class="r-v">{value}</span>{gauge}</summary>'
+            f'<div class="r-x"><p>{rule}</p>{before}</div></details>')
+
+
+def zone_text(zones: list[M.Zone], unit: str) -> str:
+    """'Green 54–66 km, amber 45–72 km, red beyond.' from the zones a gauge draws."""
+    g = next(((a, b) for a, b, s in zones if s == "good"), None)
+    f = lambda v: f"{round(v, 1):g}"
+    if g is None:
+        return ""
+    amber = [(a, b) for a, b, s in zones if s == "warn"]
+    text = f"Green {f(g[0])}–{f(g[1])} {unit}"
+    if any(s == "act" for _, _, s in zones) and amber:
+        return f"{text}, amber {f(min(a for a, _ in amber))}–{f(max(b for _, b in amber))} {unit}, red beyond."
+    return f"{text}, amber outside."
 
 
 # --------------------------------------------------------------------------
-# home
+# today: the gate
 # --------------------------------------------------------------------------
-def today_card(m: Model, cfg: dict, hs: M.HardSession, ts: M.Today, now: datetime) -> str:
+GATE_WORD = {"open": "Open", "closed": "Closed", "nodata": "No data yet"}
+FIELD = {"open": "#08662f", "closed": "#1a4fc4", "nodata": "#4a4f57"}     # browser bar, as in page.css
+
+
+def gate(m: Model, cfg: dict, hs: M.HardSession, ts: M.Today, now: datetime) -> str:
+    """Is a hard session fine today? Five checks as five lanes that fill towards the
+    finish line; the field turns green when all of them are across."""
     today = now.date()
-    pill = {"open": ("open", "OPEN"), "closed": ("closed", "CLOSED"),
-            "nodata": ("nodata", "NO DATA")}[hs.state]
     fails = [c for c in hs.checks if c.state == "fail"]
     if hs.state == "closed":
         top = max((c for c in fails if c.opens), key=lambda c: c.opens, default=None)
         morning = bool(top and top.label in ("Readiness", "Two solid nights"))
-        reason = " · ".join(escape(c.detail) for c in fails)
-        reason = reason[:1].upper() + reason[1:]
-        reason += f" — opens {when(hs.opens, now, morning)} at the earliest" if hs.opens else ""
+        lead = f"Opens {when(hs.opens, now, morning)} at the earliest" if hs.opens else "Not today"
+        names = [c.label[:1].lower() + c.label[1:] if not c.label[:1].isdigit() else c.label for c in fails]
+        why = f"{len(fails)} of {len(hs.checks)} checks hold it back: {', '.join(names)}."
     elif hs.state == "nodata":
-        reason = " · ".join(escape(c.detail) for c in hs.checks if c.state == "nodata")
+        lead = "Not enough data to say"
+        why = " · ".join(c.detail for c in hs.checks if c.state == "nodata")
+        why = why[:1].upper() + why[1:] + "."
     else:
-        reason = "All checks pass."
-    checks = "".join(
-        f'<li class="ck-{c.state}"><span>{"✓" if c.state == "ok" else "✕" if c.state == "fail" else "?"}</span>'
-        f'{escape(c.label)} <span class="dim">· {escape(c.detail)}</span></li>' for c in hs.checks)
+        lead, why = "All five checks pass", "Go when you're ready."
 
-    r = ts.reading                           # latest reading: readiness and recovery move after every workout
-    last_r = max([*m.readiness, *m.readiness_now], default=None)
-    rc, max_rec = cfg["readiness"], cfg["hard_session"]["max_recovery_hours"]
-    since = f"no data since {last_r:%a %d %b}" if last_r else "no data"
-    rec_m = ts.recovery
-    if rec_m.value is not None:
-        # hours left now, counted down from the reading (yesterday's, before the
-        # first reading of the day) - the same numbers the check and the alert use
-        if ts.recovery_opens:
-            sub = f"under {max_rec} h {when(ts.recovery_opens, now)}"
-        elif rec_m.value <= 0:
-            sub = "fully recovered"
-        else:
-            sub = f"fully recovered {when(ts.recovered_at, now)}"
-        rec = cell("Recovery", f"{shown(rec_m.value, max_rec)} h", f"/ ≤ {max_rec} h", rec_m.status, key="recovery",
-                   sub=f"{sub} · read {escape(rec_m.note)}")
-    else:
-        rec = cell("Recovery", DASH, f"/ ≤ {max_rec} h", "none", sub=since if not r else "")
-    if r:
-        rd = cell("Readiness", f"{r.score:.0f}" if r.score is not None else DASH, "", ts.readiness.status, key="readiness",
-                  sub=escape(ts.readiness.note) + (f" · {clock(r.at)}" if r.at else ""))
-        sh = ts.sleep_history
-        hist = cell("Sleep history", f"{sh.value:.0f} %" if sh.value is not None else DASH,
-                    "", sh.status, key="sleep_history", sub=f"Garmin: {escape(sh.note)}" if sh.note else "readiness component")
-    else:
-        rd = cell("Readiness", DASH, "", "none", sub=since)
-        hist = cell("Sleep history", DASH, "", "none", sub=since)
-    hv = ts.hrv
-    hrv = cell("HRV 7-day", shown(hv.value, rc["hrv_low"] if hv.value < rc["hrv_low"] else rc["hrv_high"])
-               if hv.value else DASH, f"/ {rc['hrv_low']}–{rc['hrv_high']}", hv.status,
-               arrow(hv.value, hv.prev), sub=hv.note, key="hrv")
+    # the reading's own verdict, which can be amber while the check still passes
+    side = {"Readiness": ("readiness", ts.readiness.status), "Recovery time": ("recovery", ts.recovery.status)}
+    lanes = ""
+    for c in hs.checks:
+        key, st = side.get(c.label, ("", "neutral"))
+        flag = icon(st) if st in ("warn", "act") and c.state == "ok" else ""
+        mark = {"ok": "✓", "fail": "✕", "nodata": "?"}[c.state]
+        said = {"ok": "passes", "fail": "blocks", "nodata": "no data"}[c.state]
+        fill = "" if c.progress is None else f'<i class="ln-f" style="--p:{c.progress:.3f}"></i>'
+        lanes += (f'<li class="lane l-{c.state} st-{st}"{f" data-v={chr(34)}{key}{chr(34)}" if key else ""}>{fill}'
+                  f'<span class="ln-t"><b>{escape(c.label)}{flag}</b><span>{escape(c.detail)}</span></span>'
+                  f'<span class="ln-m" role="img" aria-label="{said}">{mark}</span></li>')
 
     n = m.nights.get(today)
     if n and n.hours:
-        solid = M.is_solid(n, cfg)
-        score = f"{n.score:.0f}" if n.score is not None else DASH
-        solid_text = "solid" if solid else ("not solid" if solid is False else "score unavailable")
-        solid_class = "t-good" if solid else "t-warn"
-        night = (f'Last night <b>{clock(n.bedtime)} → {clock(n.wake)}</b> · {n.hours:.1f} h · '
-                 f'score {score} · <span class="{solid_class}">{solid_text}</span>')
+        level = M.night_level(n, cfg)
+        word = {"good": "solid", "warn": "almost solid", "act": "not solid", None: "no score"}[level]
+        night = (f'Last night <b>{n.hours:.1f} h</b>, score {f"{n.score:.0f}" if n.score is not None else DASH}, '
+                 f'{word}<br>{clock(n.bedtime)} to {clock(n.wake)}')
     else:
         last_n = max((d for d, x in m.nights.items() if x.hours), default=None)
-        night = f'Last night <span class="dim">no sleep data{f" since {last_n:%a}" if last_n else ""}</span>'
-
-    return f"""<section class="card today">
-  <div class="pill-row"><div class="pill {pill[0]}">HARD SESSION <b>{pill[1]}</b></div></div>
-  <div class="reason">{reason}</div>
-  <div class="mgrid four">{rd}{rec}{hrv}{hist}</div>
-  <div class="night">{night}</div>
-  <div class="checks"><ul>{checks}</ul></div>
-</section>"""
+        night = f'Last night: no sleep data{f" since {last_n:%a}" if last_n else ""}'
+    return f"""<section class="gate field"><div class="in">
+<div class="gate-h"><p class="over">Hard session today</p><h1>{GATE_WORD[hs.state]}</h1>
+<p class="lead">{lead}</p><p>{escape(why)}</p><p class="night">{night}</p></div>
+<ol class="lanes">{lanes}</ol>
+</div></section>"""
 
 
-def week_card(w: M.Week, cfg: dict, m: Model, ts: M.Today, now: datetime) -> str:
-    thr, oc = w.threshold, w.over_cap
+# --------------------------------------------------------------------------
+# this week
+# --------------------------------------------------------------------------
+KIND = {"subt": "q", "speed": "q", "race": "q", "test": "q", "long": "l", "easy": "e", "ride": "r"}
+
+
+def week_headline(w: M.Week, now: datetime) -> tuple[str, str]:
+    """What is left of the week, in words."""
+    rk, thr = w.run_km, w.threshold
+    ran_today = any(s.act.sport == "run" and s.act.day == now.date() for s in w.sessions)
+    days = w.days_left + (0 if ran_today else 1)
+    bits = ["no days left" if days == 0 else "last day" if days == 1 else f"{days} days left"]
+    if not rk.target:
+        title = f"{rk.value:.0f} km so far"
+    elif rk.status == "good":
+        title = "Running target reached"
+    elif rk.value > rk.target:
+        title = f"{rk.value - rk.target:.0f} km over the running target"
+    else:
+        left = rk.target - rk.value
+        title = f"{left:.0f} km to go"
+        if days > 1:
+            bits.append(f"about {left / days:.0f} km a day")
+    if thr.target and thr.status == "neutral":
+        bits.append(f"{thr.target[0] - thr.value:.0f} km of threshold still open")
+    elif thr.target and thr.status == "good" and thr.value > 0:
+        bits.append("threshold work done")
+    text = ", ".join(bits)
+    return title, text[:1].upper() + text[1:]
+
+
+def week_strip(w: M.Week, m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
+    """Monday to Sunday: what was done, how long it took, how the nights were."""
+    by_day: dict[date, list[M.Session]] = {}
+    for s in w.sessions:
+        by_day.setdefault(s.act.day, []).append(s)
+    longest = max([sum(s.act.duration_s or 0 for s in ss) for ss in by_day.values()] + [5400])
+    out = ""
+    for i in range(7):
+        d = w.start + timedelta(days=i)
+        ss = by_day.get(d, [])
+        blocks = "".join(
+            f'<a class="bk k-{KIND.get(s.kind, "g")}" href="#s-{escape(s.act.id)}" '
+            f'style="height:{max((s.act.duration_s or 0) / longest * 100, 5):.1f}%" '
+            f'data-tip="{escape(s.title)}\n{hmin(s.act.duration_s)} h{f" · HR {s.act.avg_hr:.0f}" if s.act.avg_hr else ""}" '
+            f'aria-label="{d:%A}: {escape(s.title)}, {hmin(s.act.duration_s)} hours'
+            f'{f", {STATUS_LABEL[s.status]}" if s.status in ("warn", "act") else ""}">'
+            f'{f"<span class=flagged>{icon(s.status)}</span>" if s.status in ("warn", "act") else ""}</a>' for s in ss)
+        km = sum(s.act.km for s in ss if s.act.sport == "run")
+        level = M.night_level(m.nights.get(d), cfg) if d <= now.date() else None
+        race = season.race_on(d)
+        sleep = {"good": "solid", "warn": "almost solid", "act": "not solid"}.get(level, "")
+        cls = " today" if d == now.date() else " ahead" if d > now.date() else ""
+        out += (f'<li class="day{cls}"><div class="d-b">{blocks}'
+                f'{f"<span class=d-r>{escape(race.short)}</span>" if race else ""}</div>'
+                f'<span class="d-d">{d:%a}</span>'
+                f'<span class="d-k">{f"{km:.1f}" if km else ("" if d > now.date() else DASH)}</span>'
+                f'<i class="moon m-{level or "none"}"'
+                f'{f" role=img aria-label={chr(34)}Night: {sleep}{chr(34)} title={chr(34)}Night to {d:%a}: {sleep}{chr(34)}" if sleep else ""}></i></li>')
+    legend = "".join(f'<span><i class="sw k-{k}"></i>{t}</span>' for k, t in
+                     (("q", "quality"), ("l", "long"), ("e", "easy"), ("r", "ride"), ("g", "gym, other")))
+    return (f'<ol class="strip">{out}</ol><p class="legend">{legend}'
+            f'<span class="lg-r">Height is time, the number is running km, the dot is the night before</span></p>')
+
+
+def km_rows(w: M.Week, cfg: dict) -> str:
+    """The two numbers the week is about."""
+    thr, oc, rk, th = w.threshold, w.over_cap, w.run_km, cfg["threshold"]
+    late = " Falling short only counts once the week is over."
     band = thr.target
-    tgt = f"/ {M.band_text(*band)}" if band else "/ no target"
-    scale = max([band[1] if band else 0, thr.value + oc.value, 1]) * 1.12
-    band_div = (f'<div class="hb-band" style="left:{band[0] / scale * 100:.1f}%;'
-                f'width:{max((band[1] - band[0]) / scale * 100, 0.8):.1f}%"></div>' if band else "")   # a single figure stays visible
-    hero_bar = (f'<div class="herobar">{band_div}'
-                f'<div class="hb-in" style="width:{thr.value / scale * 100:.1f}%"></div>'
-                f'<div class="hb-over" style="left:{thr.value / scale * 100:.1f}%;width:{oc.value / scale * 100:.1f}%"></div></div>')
-    over = (f'<span class="t-act st-act" data-v="over_cap">over cap <b>{oc.value:.1f}</b> km</span>' if oc.value > 0
-            else '<span class="dim">over cap 0.0 km</span>')
-    progress = "" if w.complete else '<span class="tag">week in progress</span>'
-
-    rk = w.run_km
-    rk_dot = f'<i class="dot" title="{STATUS_LABEL[rk.status]}"></i>' if rk.status in STATUS_LABEL else ""
-    rk_pct = min(rk.value / rk.target * 100, 100) if rk.target else 0
-    run_bar = (f'<div class="runrow st-{rk.status}" data-v="run_km"><div class="m-l">{rk_dot}Run km</div>'
-               f'<div class="m-v">{rk.value:.1f}<span class="m-t">/ {f"{rk.target:g}" if rk.target else "no target"}</span>'
-               f'<span class="m-d">{arrow(rk.value, rk.prev)}</span></div>'
-               f'<div class="prog"><div style="width:{rk_pct:.1f}%"></div></div></div>')
-
-    ec, bc, sc = cfg["easy"], cfg["bike"], cfg["sleep"]
-    lr = w.long_run
-    # The coloured number is always the one being judged: the long run is judged on
-    # its average HR, not its distance.
-    lr_cap = cfg["long_run"]["hr_cap_bpm"]
-    if lr and lr.act.avg_hr:
-        long_cell = cell("Long run · avg HR", shown(lr.act.avg_hr, lr_cap), f"/ ≤ {lr_cap}", lr.status, key="long_run",
-                         sub=f"{lr.act.km:.1f} km · {hmin(lr.act.duration_s)}")
-    elif lr:
-        long_cell = cell("Long run · avg HR", DASH, f"/ ≤ {lr_cap}", "none",
-                         sub=f"{lr.act.km:.1f} km · no HR")
-    else:
-        long_cell = cell("Long run · avg HR", DASH, f"/ ≤ {lr_cap}", sub="none yet")
-
-    # Easy runs have two rules - average HR and share of time above the cap. Show
-    # both, each marked pass/fail, so the red lands on the one that failed.
-    cap, max_share = ec["hr_cap_bpm"], ec["max_share_above"]
-    if w.easy_avg_hr.value is not None:
-        avg, share = w.easy_avg_hr.value, w.easy_share.value
-        avg_ok = avg <= cap
-        share_ok = None if share is None else share < max_share
-
-        def part(text: str, ok: bool | None) -> str:
-            cls = "ok" if ok else ("bad" if ok is False else "unk")
-            mark = {"ok": "✓", "bad": "✗", "unk": "?"}[cls]
-            return f'<span class="pt {cls}">{text}<i>{mark}</i></span>'
-
-        value = (part(f'{shown(avg, cap)}<span class="m-t">avg</span>', avg_ok)
-                 + part(f'{shown(share, max_share, pct=True)}<span class="m-t">&gt;{cap}</span>' if share is not None
-                        else f'{DASH}<span class="m-t">&gt;{cap}</span>', share_ok))
-        # the verdict is per run: one run over the line fails the week even when
-        # the pooled numbers pass, and gets its own marked part
-        n_easy = sum(1 for s in w.sessions if s.kind == "easy")
-        if w.easy_failed:
-            value += part(f'{len(w.easy_failed)}/{n_easy}<span class="m-t">runs over</span>', False)
-        easy_cell = cell("Easy-run HR", value, "", w.easy.status, key="easy",
-                         sub=f"targets: avg ≤ {cap} · under {max_share:.0%} of the time above {cap}",
-                         split=True)
-    else:
-        easy_cell = cell("Easy-run HR", DASH, f"/ ≤ {cap}", sub="no easy runs yet")
-    share_v = w.run_share.value
-    ld = m.load.get(now.date()) or (m.load[max(m.load)] if m.load else None)
-    ld_prev = m.load.get(now.date() - timedelta(days=7))
-    lo, hi = cfg["load"]["acwr_low"], cfg["load"]["acwr_high"]
-    ratio = ts.acwr.value
-    latest_ratio = ld.ratio if ld else None
-    mb = ts.bedtime.value
-    disc = w.discipline
-
-    running = group("Running", f"""
-    <div class="hero st-{thr.status}" data-v="threshold">
-      <div class="k">Threshold km <span class="dim">· within cap</span></div>
-      <div class="hero-v">{thr.value:.1f}<span class="m-t">{tgt}</span><span class="m-d">{arrow(thr.value, thr.prev)}</span></div>
-      {hero_bar}
-      <div class="hero-s">{over}</div>
-    </div>
-    {run_bar}
-    <div class="mgrid three">
-      {cell("Run days", f"{w.run_days.value:.0f}", f"/ {cfg['runs']['run_days_target']}", w.run_days.status,
-            arrow(w.run_days.value, w.run_days.prev), progress=(w.run_days.value, cfg['runs']['run_days_target']),
-            key="run_days")}
-      {long_cell}{easy_cell}
-    </div>""", "run")
-    bike = group("Bike", f"""<div class="mgrid two">
-      {cell("Hours", f"{shown(w.bike_hours.value, bc['max_hours'], 1)} h", f"/ ≤ {bc['max_hours']:g} h", w.bike_hours.status,
-            arrow(w.bike_hours.value, w.bike_hours.prev), key="bike_hours")}
-      {cell("Run share", shown(share_v, bc['min_run_share'], pct=True) if share_v is not None else DASH, f"/ ≥ {bc['min_run_share']:.0%}",
-            w.run_share.status, arrow(share_v, w.run_share.prev), key="run_share", sub=w.run_share.note or "running vs bike volume")}
-      {cell("Discipline", str(len(disc)), "/ 0", w.discipline_m.status, key="discipline",
-            sub=escape(disc[0][1]) + (f" +{len(disc) - 1} more" if len(disc) > 1 else "") if disc else "no issues")}
-      {cell("Threshold min", f"{w.bike_thr_min.value:.0f} min" if w.bike_thr_min.value is not None else DASH,
-            "", w.bike_thr_min.status, sub=w.bike_thr_min.note or f"≥ {bc['threshold_pct']:.0%} FTP")}
-    </div>""")
-    sleep = group("Sleep", f"""<div class="mgrid one">
-      {cell("Solid nights", f"{w.solid_nights.value:.0f}", f"/ ≥ {sc['solid_nights_target']}", w.solid_nights.status,
-            sub=w.solid_nights.note + (f" / {sc['ok_nights_target']}" if sc.get("ok_nights_target") else ""), key="solid_nights",
-            progress=(w.solid_nights.value, sc['solid_nights_target']))}
-      {cell("Bedtime 7-day", clock_noon(mb), f"/ ≤ {sc['bedtime_target']}",
-            ts.bedtime.status, arrow(mb, ts.bedtime.prev), key="bedtime")}
-    </div>""")
-    load = group("Load &amp; gym", f"""<div class="mgrid one">
-      {cell("ACWR", shown(ratio, hi if ratio > hi else lo, 2) if ratio is not None else DASH, f"/ {lo:g}–{hi:g}", ts.acwr.status,
-            arrow(latest_ratio, ld_prev.ratio if ld_prev else None), sub=ts.acwr.note, key="acwr")}
-      {cell("Gym", f"{w.gym.value:.0f}", f"/ {w.gym.target}" if w.gym.target else "", w.gym.status,
-            arrow(w.gym.value, w.gym.prev), progress=(w.gym.value, w.gym.target), key="gym")}
-    </div>""")
-    legend = ('<div class="st-legend"><span><i class="dot g"></i>on target</span><span><i class="dot w"></i>drifting</span>'
-              '<span><i class="dot a"></i>act now</span><span><i class="dot n"></i>no data</span>'
-              '<span><i class="bar"></i>in progress</span></div>')
-    return f"""<section class="card week">
-  <div class="wk-head"><h2>This week</h2>{progress}</div>
-  {running}
-  <div class="wk-groups">{bike}{sleep}{load}</div>
-  {legend}
-</section>"""
+    hi = max((band[1] if band else 0) * 1.45, (thr.value + oc.value) * 1.08, 4)
+    over = (f'<span class="t-act st-act" data-v="over_cap">{oc.value:.1f} km over the cap</span>' if oc.value > 0
+            else "none over the cap")
+    marks = [(v, f"{v:g}") for v in dict.fromkeys(band)] if band and band[1] else []
+    a = row("threshold", "Threshold", num(f"{thr.value:.1f}", f"of {M.band_text(*band)} km" if band else "km, no target"),
+            thr.status,
+            f"Distance of threshold reps at or under their heart-rate cap: {th['cap_long_bpm']} for reps from "
+            f"{th['long_rep_m']} m, {th['cap_short_bpm']} for shorter ones. Reps over the cap are the red part and don't count. "
+            + (zone_text(thr.zones, "km") + late if band else "This week has no threshold target."),
+            C.gauge(thr.value, thr.zones, 0, hi, thr.status, fill=True, extra=oc.value, marks=marks),
+            note=over, prev=f"{thr.prev:.1f} km" if thr.prev is not None else "", cls="big")
+    b = row("run_km", "Running", num(f"{rk.value:.1f}", f"of {rk.target:g} km" if rk.target else "km, no target"), rk.status,
+            (zone_text(rk.zones, "km") + late) if rk.target else "This week has no running target.",
+            C.gauge(rk.value, rk.zones, 0, max((rk.target or 0) * 1.35, rk.value * 1.08, 10), rk.status, fill=True,
+                    marks=[(rk.target, f"{rk.target:g}")] if rk.target else []),
+            prev=f"{rk.prev:.1f} km" if rk.prev is not None else "", cls="big")
+    return a + b
 
 
-def alert_id(a: M.Alert) -> str:
+def week_section(w: M.Week, m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
+    title, sub = week_headline(w, now)
+    return (f'<section class="week"><h2>{title}</h2><p class="sub">{sub}</p>'
+            f'{week_strip(w, m, cfg, season, now)}<div class="km">{km_rows(w, cfg)}</div></section>')
+
+
+# --------------------------------------------------------------------------
+# what needs attention
+# --------------------------------------------------------------------------
+def alert_id(g: M.AlertGroup) -> str:
     """Stable while the alert says the same thing; a changed alert is a new one."""
-    import hashlib
-    return hashlib.sha1(f"{a.key}|{a.what}".encode()).hexdigest()[:12]
+    return hashlib.sha1("|".join([g.key, *(a.what for a in g.items)]).encode()).hexdigest()[:12]
 
 
-def alerts_card(alerts: list[M.Alert]) -> str:
-    if not alerts:
-        return ""
-    rows = "".join(f'<li class="al-{a.level}" data-k="{a.key}" data-id="{alert_id(a)}"><i class="dot"></i>'
-                   f'<div class="al-b"><div class="al-w">{escape(a.what)}</div>'
-                   f'<div class="al-a">→ {escape(a.action)}</div></div>'
-                   f'<button class="al-v" type="button" title="Mark as viewed" aria-pressed="false">✓</button></li>'
-                   for a in alerts)
-    n_act = sum(1 for a in alerts if a.level == "act")
-    n_warn = sum(1 for a in alerts if a.level == "warn")
-    counts = "".join(f'<span class="al-n al-{lvl}" data-lvl="{lvl}"><i class="dot"></i><b>{n}</b> {txt}</span>'
-                     for lvl, n, txt in (("act", n_act, "act now"), ("warn", n_warn, "drifting")) if n)
-    counts += '<span class="al-n al-seen" hidden><b>0</b> viewed</span>'
-    # collapsible; the summary keeps the counts visible while closed
-    return (f'<details class="card alerts" id="alerts"><summary><h2>Alerts</h2>{counts}'
-            f'<span class="chev" aria-hidden="true"></span></summary><ul>{rows}</ul></details>')
+def attention(alerts: list[M.Alert]) -> str:
+    """One entry per problem, by urgency: what to do first, then what happened."""
+    groups = M.group_alerts(alerts)
+
+    def entry(g: M.AlertGroup) -> str:
+        if len(g.items) == 1 and not g.items[0].title:
+            facts = ""
+        else:
+            facts = "<ul>" + "".join(
+                f"<li>{escape(a.detail or a.what)}{'' if g.action else f'<br><b>{escape(a.action)}</b>'}</li>"
+                for a in g.items) + "</ul>"
+        many = f' <span class="times">{len(g.items)}×</span>' if len(g.items) > 1 else ""
+        return (f'<li class="al al-{g.level}" data-k="{g.key}" data-id="{alert_id(g)}">{icon(g.level)}<div>'
+                f'<p class="al-w">{escape(g.title)}{many}</p>'
+                f'{f"<p class=al-a>{escape(g.action)}</p>" if g.action else ""}{facts}</div>'
+                f'<button class="al-v" type="button" aria-pressed="false" aria-label="Mark as viewed" title="Mark as viewed">'
+                f'✓</button></li>')
+
+    act = [g for g in groups if g.level == "act"]
+    warn = [g for g in groups if g.level != "act"]
+    body = ""
+    if act:
+        body += (f'<div class="al-g" data-lvl="act"><h3>Act now <span class="n">{len(act)}</span></h3>'
+                 f'<ul class="als">{"".join(map(entry, act))}</ul></div>')
+    if warn:
+        body += (f'<details class="al-g" data-lvl="warn" data-keep="drifting" data-start="{"closed" if act else "open"}"><summary><h3>Drifting '
+                 f'<span class="n">{len(warn)}</span></h3></summary><ul class="als">{"".join(map(entry, warn))}</ul></details>')
+    body += ('<details class="al-g" data-lvl="seen" hidden><summary><h3>Viewed <span class="n">0</span></h3></summary>'
+             '<ul class="als"></ul></details>') if groups else ""
+    clear = f'<p class="clear"{" hidden" if groups else ""}>{icon("good")}Nothing needs your attention.</p>'
+    return f'<section class="att" id="alerts"><h2>Needs attention</h2>{clear}{body}</section>'
 
 
+# --------------------------------------------------------------------------
+# all targets
+# --------------------------------------------------------------------------
+def targets(w: M.Week, cfg: dict, ts: M.Today) -> str:
+    ec, bc, sc, rc, lc = cfg["easy"], cfg["bike"], cfg["sleep"], cfg["readiness"], cfg["load"]
+    p0 = lambda v: f"{v:.0f}" if v is not None else ""
+
+    # running
+    rd, need = w.run_days, cfg["runs"]["run_days_min"]
+    rows_run = [row("run_days", "Run days", num(f"{rd.value:.0f}", f"of {rd.target}"), rd.status,
+                    f"Goal {rd.target} days, green from {need}. Amber once {need} can't be reached any more.",
+                    C.pips(["done"] * int(rd.value), rd.target), prev=p0(rd.prev))]
+    easy = [s for s in w.sessions if s.kind == "easy"]
+    easy_rule = (f"Every easy run has to pass both lines below: average heart rate at or under {ec['hr_cap_bpm']}, and less than "
+                 f"{ec['max_share_above']:.0%} of the time above it"
+                 + (f" (amber from {ec['share_green']:.0%})" if ec.get("share_green") else "") + ". One run over turns the week red.")
+    if easy:
+        n_over = len(w.easy_failed)
+        text = (num(f"{n_over} of {len(easy)}", "over") if n_over else
+                num(f"{len(w.easy_drift)} of {len(easy)}", "drifting") if w.easy_drift else num(f"{len(easy)}", "within"))
+        rows_run.append(row("easy", "Easy runs", text, w.easy.status, easy_rule, C.pips([s.status for s in easy])))
+        avg, share, cap = w.easy_avg_hr, w.easy_share, ec["hr_cap_bpm"]
+        rows_run.append(row("easy", "Average HR", num(shown(avg.value, cap), f"max {cap}") if avg.value else num(DASH),
+                            avg.status, f"All easy runs of the week together, by time. Green up to {cap}, red above.",
+                            C.gauge(avg.value, avg.zones, cap - 30, cap + 20, avg.status), cls="part"))
+        top = max(ec["max_share_above"] * 4, (share.value or 0) * 1.1)
+        rows_run.append(row("easy", f"Time above {cap}",
+                            num(shown(share.value, ec["max_share_above"], pct=True), f"max {ec['max_share_above']:.0%}")
+                            if share.value is not None else num(DASH), share.status,
+                            "Catches a run where a slow end hides that the heart rate drifted up in the middle.",
+                            C.gauge(share.value, share.zones, 0, top, share.status), cls="part"))
+    else:
+        rows_run.append(row("easy", "Easy runs", num(DASH, "none yet"), w.easy.status, easy_rule))
+    lr, cap = w.long_run, cfg["long_run"]["hr_cap_bpm"]
+    lr_rule = (f"Average heart rate of the week's longest unstructured run of {cfg['long_run']['min_minutes']} min or more. "
+               f"Green up to {cap}, red above.")
+    if lr:
+        hr = lr.act.avg_hr
+        rows_run.append(row("long_run", "Long run", num(shown(hr, cap), f"bpm, max {cap}") if hr else num(DASH, "no heart rate"),
+                            lr.status, lr_rule, C.gauge(hr, M.cap_zones(cap, "act"), cap - 30, cap + 20, lr.status),
+                            note=f"{lr.act.km:.1f} km in {hmin(lr.act.duration_s)}"))
+    else:
+        rows_run.append(row("long_run", "Long run", num(DASH, "none yet"), "neutral", lr_rule))
+
+    # bike
+    bh, rs, disc, bt = w.bike_hours, w.run_share, w.discipline, w.bike_thr_min
+    rows_bike = [
+        row("bike_hours", "Hours", num(shown(bh.value, bc["max_hours"], 1), f"max {bc['max_hours']:g} h"), bh.status,
+            f"Green up to {bc['max_hours']:g} h a week, amber above.",
+            C.gauge(bh.value, bh.zones, 0, max(bc["max_hours"] * 1.6, bh.value * 1.08), bh.status, fill=True),
+            prev=f"{bh.prev:.1f} h" if bh.prev is not None else ""),
+        row("run_share", "Running share", num(shown(rs.value, bc["min_run_share"], pct=True) if rs.value is not None else DASH,
+                                              f"min {bc['min_run_share']:.0%}"), rs.status,
+            f"Running km against bike km converted to running ({bc['run_equiv_flat']:g} flat or {bc['run_equiv_hilly']:g} hilly bike km "
+            f"are one running km). Red below {bc['min_run_share']:.0%}. Off in recovery weeks, and until the week has "
+            f"{bc['min_volume_for_share_km']:g} km.",
+            C.gauge(rs.value, rs.zones, 0, 1, rs.status), note=rs.note, prev=f"{rs.prev:.0%}" if rs.prev is not None else ""),
+        row("discipline", "Discipline", num(str(len(disc)), "issues" if len(disc) != 1 else "issue"), w.discipline_m.status,
+            f"Counts rides on a hard-run day, rides the day before the long run, easy rides above {bc['easy_hr_cap_bpm']} bpm and "
+            f"rides over {bc['max_km']:g} km.",
+            note=escape(disc[0][1]) + (f" and {len(disc) - 1} more" if len(disc) > 1 else "") if disc else ""),
+        row("", "Threshold time", num(f"{bt.value:.0f}", "min") if bt.value is not None else num(DASH), bt.status,
+            f"Minutes at {bc['threshold_pct']:.0%} of FTP or more. Never added to the threshold km." +
+            ("" if bc.get("ftp_w") else " Needs your tested FTP, which comes in through the Coach update."), note=bt.note)]
+
+    # sleep and recovery
+    sn, bed, hv, sh = w.solid_nights, ts.bedtime, ts.hrv, ts.sleep_history
+    lo, hi = rc["hrv_low"], rc["hrv_high"]
+    bed_t = (S.bedtime_target_minutes(cfg) - 720) % 1440
+    span = hi - lo
+    rows_sleep = [
+        row("solid_nights", "Solid nights", num(f"{sn.value:.0f}", f"of {sn.target}"), sn.status,
+            f"A solid night has a score of {sc['solid_score']} or more and at least {sc['solid_hours']:g} h. Goal {sn.target} a week"
+            + (f", amber with {sc['ok_nights_target']} solid or almost solid ones" if sc.get("ok_nights_target") else "")
+            + ". Judged once the goal is reached or out of reach.",
+            C.pips(["done"] * int(sn.value), sn.target), note=sn.note),
+        row("bedtime", "Bedtime", num(clock_noon(bed.value), f"by {sc['bedtime_target']}"), bed.status,
+            f"Average of the last 7 nights. Green up to {sc['bedtime_target']}, amber later.",
+            C.gauge(bed.value, bed.zones, bed_t - 90, bed_t + 150, bed.status),
+            prev=clock_noon(bed.prev)),
+        row("hrv", "HRV", num(shown(hv.value, lo if hv.value < lo else hi) if hv.value else DASH, f"range {lo}–{hi}"), hv.status,
+            f"Garmin's 7-day average against your own range {lo}–{hi}. Amber outside it, on either side.",
+            C.gauge(hv.value, hv.zones, min(lo - 2 * span, (hv.value or lo) - span / 2),
+                    max(hi + 2 * span, (hv.value or hi) + span / 2), hv.status), note=hv.note, prev=p0(hv.prev)),
+        row("sleep_history", "Sleep history", num(f"{sh.value:.0f}%") if sh.value is not None else num(DASH), sh.status,
+            "Garmin's own verdict on your recent nights, one part of its readiness score. The colour follows Garmin's word.",
+            C.gauge(sh.value, [], 0, 100, sh.status, fill=True) if sh.value is not None else "",
+            note=f"Garmin: {escape(sh.note)}" if sh.note else "")]
+
+    # load and gym
+    ac, gym = ts.acwr, w.gym
+    alo, ahi = lc["acwr_low"], lc["acwr_high"]
+    rows_load = [
+        row("acwr", "Load ratio", num(shown(ac.value, ahi if ac.value > ahi else alo, 2) if ac.value is not None else DASH,
+                                      f"band {alo:g}–{ahi:g}"), ac.status,
+            f"Garmin's acute load divided by the chronic one, 7-day average. Above {ahi:g} the ramp outruns the base; amber only "
+            "when that lasts two weeks.",
+            C.gauge(ac.value, ac.zones, max(alo - 0.5, 0), ahi + 0.5, ac.status),
+            note=ac.note if ac.status != "good" else ""),
+        row("gym", "Gym", num(f"{gym.value:.0f}", f"of {gym.target}" if gym.target else "sessions"), gym.status,
+            f"Goal {gym.target} sessions. Amber once that can't be reached any more." if gym.target else "No gym target set.",
+            C.pips(["done"] * int(gym.value), gym.target or 0), prev=p0(gym.prev))]
+
+    def group(key: str, title: str, rows: list[str], statuses: list[str]) -> str:
+        judged = [s for s in statuses if s in STATUS_LABEL]
+        off = sum(s in ("warn", "act") for s in statuses)
+        text = f"{off} off target" if off else "on target" if "good" in judged else "in progress"
+        return (f'<details class="grp" data-keep="{key}"><summary><h3>{title}</h3><span class="g-i">'
+                f'{"".join(icon(s) for s in judged)}</span><span class="g-t">{text}</span></summary>{"".join(rows)}</details>')
+
+    long_st = lr.status if lr else "neutral"
+    return f"""<section class="targets"><h2>All targets</h2><p class="sub">Tap a line for the rule behind it.</p><div class="grps"><div>
+{group("running", "Running", rows_run, [rd.status, w.easy.status, long_st])}
+{group("load", "Load and gym", rows_load, [ac.status, gym.status])}</div><div>
+{group("sleep", "Sleep and recovery", rows_sleep, [sn.status, bed.status, hv.status, sh.status])}
+{group("bike", "Bike", rows_bike, [bh.status, rs.status, w.discipline_m.status])}</div></div></section>"""
+
+
+# --------------------------------------------------------------------------
+# sessions and the last twelve weeks
+# --------------------------------------------------------------------------
 def session_detail(s: M.Session, cfg: dict) -> tuple[str, str]:
     """Key figure for the row, and the tap-open detail."""
     a = s.act
@@ -363,24 +478,25 @@ def session_detail(s: M.Session, cfg: dict) -> tuple[str, str]:
         bits.append(f'<table class="reps"><tr><th>Rep</th><th class=num>Dist</th><th class=num>Pace /km</th>'
                     f'<th class=num>HR / cap</th></tr>{"".join(rows)}</table>')
         sub = [r for r in s.reps if r.kind == "subt"]
-        fig = "reps " + "·".join(f"{r.avg_hr:.0f}" for r in (sub or s.reps) if r.avg_hr)
+        tone = lambda r: "dim" if s.accepted else "t-act" if r.within is False else "t-warn" if r.near else ""
+        fig = "reps at " + " ".join(f'<span class="{tone(r)}">{r.avg_hr:.0f}</span>' for r in (sub or s.reps) if r.avg_hr)
     elif s.kind == "easy":
         fig = f"HR {a.avg_hr:.0f}" if a.avg_hr else ""
         if s.hr_above:
             ab, tot = s.hr_above
-            fig += f" · {ab / tot:.0%} &gt;{cfg['easy']['hr_cap_bpm']}"
+            fig += f", {ab / tot:.0%} above {cfg['easy']['hr_cap_bpm']}"
             bits.append(f"{ab / 60:.0f} of {tot / 60:.0f} min above {cfg['easy']['hr_cap_bpm']} bpm ({ab / tot:.0%}).")
     elif s.kind in ("long", "race", "test"):
-        fig = f"{hmin(a.duration_s)}" + (f" @ {a.avg_hr:.0f}" if a.avg_hr else "")
+        fig = f"{hmin(a.duration_s)}" + (f" h, HR {a.avg_hr:.0f}" if a.avg_hr else " h")
         if a.pace and a.sport == "run":
             bits.append(f"Pace {mmss(a.pace)}/km.")
     elif s.kind == "ride":
-        fig = f"{a.hours:.1f} h" + (f" · HR {a.avg_hr:.0f}" if a.avg_hr else "")
+        fig = f"{hmin(a.duration_s)} h" + (f", HR {a.avg_hr:.0f}" if a.avg_hr else "")
         bits += [f'<span class="t-warn">{escape(f)}</span>' for f in s.flags]
         if s.thr_min is not None:
             bits.append(f"{s.thr_min:.0f} min at threshold power.")
     else:
-        fig = hmin(a.duration_s)
+        fig = f"{hmin(a.duration_s)} h"
     if a.sport == "run" and not a.indoor:
         if a.temp_c is not None:
             bits.append(f"Weather {a.temp_c:.0f} °C" + (" (reading looks wrong)" if a.temp_suspect else "") + ".")
@@ -392,23 +508,21 @@ def session_detail(s: M.Session, cfg: dict) -> tuple[str, str]:
         text = " ".join(t for t in (f"{escape(s.coach)}." if s.coach else "",
                                     "Verdict accepted." if s.accepted else "") if t)
         bits.insert(0, f'<b>Coach:</b> {text}')
-    bits.append(f'<a href="https://connect.garmin.com/modern/activity/{escape(a.id)}" '
+    bits.append(f'<a class="out" href="https://connect.garmin.com/modern/activity/{escape(a.id)}" '
                 f'target="_blank" rel="noopener">Open in Garmin Connect</a>')
     return fig, "".join(f"<p>{b}</p>" if not b.startswith("<table") else b for b in bits)
 
 
-def sessions_card(w: M.Week, cfg: dict) -> str:
-    rows = []
+def sessions_section(w: M.Week, cfg: dict) -> str:
+    rows = ""
     for s in w.sessions:
         fig, detail = session_detail(s, cfg)
         st = s.status if s.kind not in ("race", "other") else "neutral"
-        dot = (f'<i class="dot st-{st}" title="{STATUS_LABEL[st]}"></i>' if st in STATUS_LABEL
-               else '<i class="nodot"></i>')
-        rows.append(f'<details class="sess"><summary><span class="sd">{s.act.start:%a}</span>'
-                    f'<span class="stt">{escape(s.title)}{" ✓" if s.accepted else ""}</span><span class="sf">{fig}</span>'
-                    f'{dot}</summary><div class="sdet">{detail}</div></details>')
-    body = "".join(rows) or '<p class="dim">No sessions yet this week.</p>'
-    return f'<section class="card"><h2>Sessions · Mon–Sun</h2>{body}</section>'
+        rows += (f'<details class="sess" id="s-{escape(s.act.id)}"><summary><span class="sd">{s.act.start:%a}</span>'
+                 f'<i class="sw k-{KIND.get(s.kind, "g")}"></i><span class="stt">{escape(s.title)}{" ✓" if s.accepted else ""}</span>'
+                 f'<span class="sf">{fig}</span>{icon(st)}</summary><div class="sdet">{detail}</div></details>')
+    return (f'<section class="sessions"><h2>Sessions this week</h2>'
+            f'{rows or "<p class=sub>No sessions yet this week.</p>"}</section>')
 
 
 def last_weeks(m: Model, cfg: dict, season: S.Season, now: datetime, n: int = 12) -> list[M.Week]:
@@ -417,591 +531,381 @@ def last_weeks(m: Model, cfg: dict, season: S.Season, now: datetime, n: int = 12
     return [M.week_summary(cur - timedelta(weeks=n - 1 - i), m, cfg, season, now) for i in range(n)]
 
 
+def panel(title: str, value: str, note: str, body: str, legend: str = "", status: str = "", cls: str = "") -> str:
+    """A chart with its finding on top: title, the number that matters, one line of reading help."""
+    return (f'<div class="panel {cls}{f" st-{status}" if status else ""}"><div class="p-h"><h3>{icon(status) if status in STATUS_LABEL else ""}{title}</h3>'
+            f'<p class="p-v">{value}</p></div>{f"<p class=p-n>{note}</p>" if note else ""}{body}'
+            f'{f"<p class=legend>{legend}</p>" if legend else ""}</div>')
+
+
+def sw(cls: str, text: str) -> str:
+    return f'<span><i class="sw {cls}"></i>{text}</span>'
+
+
 def trends(m: Model, cfg: dict, season: S.Season, now: datetime, summ: list[M.Week]) -> str:
     today = now.date()
-    weeks = [s.start for s in summ]
-    labels = [week_label(season, wk) for wk in weeks]
-    start, n_days = weeks[0], 84
+    labels = [week_label(season, s.start) for s in summ]
+    start, n_days = summ[0].start, 7 * len(summ)
     days = [start + timedelta(days=i) for i in range(n_days)]
-    xl = [(7 * i + 3, labels[i]) for i in range(12) if (11 - i) % 2 == 0]
-    hl = (7 * 11, min(7 * 11 + 6, n_days - 1))
+    last = len(summ) - 1
+    xl = [(7 * i + 3, labels[i]) for i in range(len(summ)) if (last - i) % 2 == 0]
 
-    # 1 threshold km + over-cap
-    t1 = C.week_stack(labels, [s.threshold.value for s in summ], [s.over_cap.value for s in summ],
-                      [s.threshold.target for s in summ], 11,
-                      [f"{labels[i]}: {s.threshold.value:.1f} km within cap, {s.over_cap.value:.1f} over"
-                       + (f" · band {M.band_text(*s.threshold.target)}" if s.threshold.target else "")
-                       for i, s in enumerate(summ)])
-    # 2 run km vs target
-    t2 = C.week_bars(labels, [s.run_km.value for s in summ], [s.run_km.target for s in summ], 11,
-                     [f"{labels[i]}: {s.run_km.value:.1f} km" + (f" / {s.run_km.target:g}" if s.run_km.target else "")
-                      for i, s in enumerate(summ)])
-    # 3 pace at fixed HR
+    # whole weeks only: the running one would always look like a drop
+    mean = lambda vals: statistics.fmean(vals) if vals else 0.0
+    thr4, thr8 = mean([s.threshold.value for s in summ[-5:-1]]), mean([s.threshold.value for s in summ[-9:-5]])
+    km4, km8 = mean([s.run_km.value for s in summ[-5:-1]]), mean([s.run_km.value for s in summ[-9:-5]])
+    before = lambda a, b: f"Average of the last four full weeks; {b:.0f} km in the four before"
+
+    def tip(i: int, bits: list[str]) -> str:
+        return "\n".join([f"{labels[i]} from {summ[i].start:%d %b}", *bits])
+
+    t1 = C.columns([C.Col(labels[i], tip(i, [f"{s.threshold.value:.1f} km within the cap", f"{s.over_cap.value:.1f} km over"]
+                                         + ([f"planned {M.band_text(*s.threshold.target)}"] if s.threshold.target else [])),
+                          [("s1", s.threshold.value), ("over", s.over_cap.value)], band=s.threshold.target, now=i == last)
+                    for i, s in enumerate(summ)], "Threshold km per week")
+    t2 = C.columns([C.Col(labels[i], tip(i, [f"{s.run_km.value:.1f} km"] + ([f"planned {s.run_km.target:g}"] if s.run_km.target else [])),
+                          [("s1", s.run_km.value)], target=s.run_km.target, now=i == last)
+                    for i, s in enumerate(summ)], "Running km per week")
+
+    # pace at a fixed heart rate
     pc = cfg["pace_at_hr"]
-    quality_ends = [se.act.end for s in summ for se in s.sessions
-                    if se.kind in ("subt", "speed", "race", "test")]
-    pts = []
-    for s in summ:
-        for se in s.sessions:
-            if se.kind in ("easy", "long") and (p := M.pace_at_hr(se.act, cfg, quality_ends)):
-                pts.append(p)
-    xs = [(p.day - start).days for p in pts]
-    valid = [p.valid for p in pts]
-    fit = M.linear_fit([x for x, ok in zip(xs, valid) if ok], [p.pace for p in pts if p.valid])
-    tips3 = [f"{p.day:%a %d %b}: {mmss(p.pace)}/km over {p.minutes:.0f} min"
-             + ("" if p.valid else f" · excluded: {', '.join(p.reasons)}") for p in pts]
-    t3 = (C.scatter_trend(xs, [p.pace for p in pts], valid, tips3, n_days, fit, xl, hl, mmss, invert=True)
-          if pts else '<p class="dim empty">No easy runs with enough time at this HR yet.</p>')
-    n_valid = sum(valid)
-    trend_txt = ""
-    if fit and n_valid >= 3:
+    quality_ends = [se.act.end for s in summ for se in s.sessions if se.kind in ("subt", "speed", "race", "test")]
+    pts = [p for s in summ for se in s.sessions
+           if se.kind in ("easy", "long") and (p := M.pace_at_hr(se.act, cfg, quality_ends))]
+    good = [((p.day - start).days, p.pace) for p in pts if p.valid]
+    fit = M.linear_fit([x for x, _ in good], [y for _, y in good])
+    if fit and len(good) >= 3:
         per_wk = fit[0] * 7
-        trend_txt = (f"{abs(per_wk):.1f} s/km per week {'faster' if per_wk < 0 else 'slower'}"
-                     f" · {n_valid} valid runs")
-    # 4 LT pace (step line)
+        value = num(f"{abs(per_wk):.1f}", f"s/km {'faster' if per_wk < 0 else 'slower'} per week")
+    else:
+        value = num(DASH, "too few runs")
+    t3 = (C.scatter(n_days, [((p.day - start).days, p.pace, p.valid,
+                              f"{p.day:%a %d %b}\n{mmss(p.pace)}/km over {p.minutes:.0f} min"
+                              + ("" if p.valid else f"\nleft out: {', '.join(p.reasons)}")) for p in pts],
+                    fit, xl, "Pace at a fixed heart rate, one dot per run", mmss, invert=True)
+          if pts else '<p class="empty">No easy runs with enough time at this heart rate yet.</p>')
+
     lt = [m.lt_pace_on(d) if d <= today and m.lt_pace and d >= m.lt_pace[0][0] else None for d in days]
-    lt_tips = [f"{d:%a %d %b}: LT {mmss(v)}/km" if v else "" for d, v in zip(days, lt)]
-    t4 = C.day_line(n_days, [("var(--s1)", [-v if v else None for v in lt], "line")], None, xl, hl,
-                    fmt=lambda v: mmss(-v), tips=lt_tips, steps=(5, 10, 15, 30, 60)) if any(lt) else '<p class="dim empty">No LT data.</p>'
     lt_now = next((v for v in reversed(lt) if v), None)
-    pw_now = m.lt_power[-1][1] if m.lt_power else None
-    # 5 bedtime + score
-    bt = [M.bedtime_minutes(n.bedtime) if (n := m.nights.get(d)) and n.bedtime else None for d in days]
-    sc = [n.score if (n := m.nights.get(d)) else None for d in days]
-    tgt = (S.bedtime_target_minutes(cfg) - 720) % 1440
-    bt_tips = [f"{d:%a %d %b}: bed {clock_noon(v)}" if v is not None else "" for d, v in zip(days, bt)]
-    t5a = C.day_dots(n_days, bt, tgt, (540, 900), xl, hl, clock_noon, bt_tips, height=120,
-                     yticks=[540, 660, 780, 900])
-    t5b = C.day_line(n_days, [("var(--ink2)", sc, "faint")], None, xl, hl, height=80, y_range=(40, 100),
-                     nticks=2, tips=[f"{d:%a %d %b}: score {v:.0f}" if v else "" for d, v in zip(days, sc)])
-    # 6 HRV + ACWR
-    rc, lc = cfg["readiness"], cfg["load"]
-    hv = [m.hrv[d].weekly_avg if d in m.hrv else None for d in days]
-    ac = [m.load[d].ratio if d in m.load else None for d in days]
-    t6a = C.day_line(n_days, [("var(--s1)", hv, "line")], (rc["hrv_low"], rc["hrv_high"]), xl, hl, height=110,
-                     tips=[f"{d:%a %d %b}: HRV 7-day {v:.0f}" if v else "" for d, v in zip(days, hv)])
-    t6b = C.day_line(n_days, [("var(--s1)", ac, "line")], (lc["acwr_low"], lc["acwr_high"]), xl, hl, height=110,
-                     fmt=lambda v: f"{v:g}",
-                     tips=[f"{d:%a %d %b}: ACWR {v:.2f}" if v else "" for d, v in zip(days, ac)])
-
-    def panel(title: str, note: str, body: str, legend: str = "") -> str:
-        return (f'<div class="card panel"><h3>{title}</h3>'
-                f'{f"<div class=legend>{legend}</div>" if legend else ""}{body}'
-                f'{f"<div class=note>{note}</div>" if note else ""}</div>')
-
-    sw = lambda cls, txt: f'<span class="lg"><i class="sw {cls}"></i>{txt}</span>'
-    return f"""<h2 class="sec">Trends · 12 weeks</h2>
-<div class="tgrid">
-{panel("Threshold km", "Shaded: the week's band. This week highlighted.", t1,
-       sw("s1", "within cap") + sw("sact", "over cap") + sw("band", "band"))}
-{panel("Run km vs target", "", t2, sw("s1", "run km") + sw("target", "target"))}
-{panel(f"Pace at HR {pc['hr_low']}\u2013{pc['hr_high']}", trend_txt or f"Flat, \u2264 {pc['max_temp_c']:g} \u00b0C easy runs; first {pc['skip_first_min']} min ignored. Faster is up.", t3,
-       sw("s1", "counts") + sw("grey", "excluded (warm, hilly, indoor, day after quality)") + sw("fit", "trend"))}
-{panel("LT pace", f"Now {mmss(lt_now)}/km" + (f" · running power {pw_now:.0f} W" if pw_now else "") + ". Faster is up.", t4)}
-{panel("Bedtime + sleep score", "", t5a + t5b, sw("s1", "bedtime") + sw("warn", f"after {cfg['sleep']['bedtime_target']}") + sw("faint", "score"))}
-{panel("HRV + ACWR", "", t6a + t6b, sw("s1", "HRV 7-day / ACWR") + sw("band", "target band"))}
-</div>"""
+    lt_then = next((v for v in lt if v), None)
+    pw = m.lt_power[-1][1] if m.lt_power else None
+    t4 = (C.daily(n_days, xl, "Threshold pace from Garmin", line=lt, fmt=mmss, steps=(5, 10, 15, 30, 60), invert=True, height=170, pad=2,
+                  tips=[f"{d:%a %d %b}\n{mmss(v)}/km" if v else "" for d, v in zip(days, lt)])
+          if any(lt) else '<p class="empty">No threshold pace from Garmin yet.</p>')
+    gain = lt_then - lt_now if lt_then and lt_now else 0
+    lt_note = (f"{abs(gain):.0f} s/km {'faster' if gain > 0 else 'slower'} than twelve weeks ago" if round(gain) else "Same as twelve weeks ago")
+    return f"""<section class="trends"><div class="in"><h2>Last twelve weeks</h2><div class="panels">
+{panel("Threshold km", num(f"{thr4:.0f}", "km a week"), before(thr4, thr8), t1, sw("s1", "within the cap") + sw("over", "over") + sw("band", "planned"))}
+{panel("Running km", num(f"{km4:.0f}", "km a week"), before(km4, km8), t2, sw("s1", "done") + sw("tick", "planned"))}
+{panel(f"Pace at heart rate {pc['hr_low']}–{pc['hr_high']}", value, "Higher is faster. Flat, cool easy runs on fresh legs count.", t3,
+       sw("dot", "counts") + sw("ring", "left out: warm, hilly, indoor or tired") + sw("fit", "trend"))}
+{panel("Threshold pace", num(mmss(lt_now), "/km" + (f", {pw:.0f} W" if pw else "")), lt_note + ". From Garmin; higher is faster." if lt_now else "", t4)}
+</div></div></section>"""
 
 
-def home(m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
-    # computed once and shared: the week summaries feed the cards, alerts and trends
+def home(m: Model, cfg: dict, season: S.Season, now: datetime,
+         ts: M.Today | None = None, hs: M.HardSession | None = None) -> str:
+    # computed once and shared: the week summaries feed the week, the alerts and the trends
     summ = last_weeks(m, cfg, season, now)
     w, previous = summ[-1], summ[-2]
-    ts = M.today_state(m, cfg, now)
-    hs = M.hard_session(m, cfg, season, now, ts)
-    alert_rows = M.alerts(w, m, cfg, now, ts)
+    ts = ts or M.today_state(m, cfg, now)
+    hs = hs or M.hard_session(m, cfg, season, now, ts)
+    rows = M.alerts(w, m, cfg, now, ts)
     if now.date().weekday() < cfg["app"]["carryover_days"]:
         # last week's missed targets stay visible for the first days of the new week
-        alert_rows += M.carryover_alerts(previous, cfg, f"Last week ({week_label(season, previous.start)})")
-    return (today_card(m, cfg, hs, ts, now) + week_card(w, cfg, m, ts, now) + alerts_card(alert_rows)
-            + sessions_card(w, cfg) + trends(m, cfg, season, now, summ))
+        rows += M.carryover_alerts(previous, cfg, f"Last week ({week_label(season, previous.start)})")
+    return f"""{gate(m, cfg, hs, ts, now)}
+<main><div class="in two">{week_section(w, m, cfg, season, now)}{attention(rows)}</div>
+<div class="in">{targets(w, cfg, ts)}<script>keep()</script>{sessions_section(w, cfg)}</div>
+{trends(m, cfg, season, now, summ)}</main>"""
 
 
 # --------------------------------------------------------------------------
 # season
 # --------------------------------------------------------------------------
-def season_page(m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
-    today = now.date()
-    if season.missing or not (season.races or season.phases):
-        return ('<section class="card"><h2>No season plan yet</h2><p class="dim">Copy '
-                '<code>config.example.toml</code> to <code>private/config.toml</code> and fill in '
-                '<code>[season]</code>, races, phases and weekly targets.</p></section>')
-    nxt = season.next_race(today)
-    hero = ""
-    if nxt:
-        hero = (f'<div class="hero"><div class="k">Next race</div><div class="race-name">{escape(nxt.name)}</div>'
-                f'<div class="hero-s">{nxt.date:%a %d %b} · in {countdown((nxt.date - today).days)}</div></div>')
-    results: dict[date, M.Session] = {}
+def fact_list(facts: list[tuple[str, str]]) -> str:
+    """Up to a handful of figures next to a page's headline."""
+    return '<ul class="facts">' + "".join(f"<li><b>{big}</b><span>{text}</span></li>" for big, text in facts) + "</ul>"
+
+
+def race_results(m: Model, cfg: dict, season: S.Season, today: date) -> dict[date, M.Session]:
+    out: dict[date, M.Session] = {}
     for r in season.races:
         if r.date <= today:
             wk = M.monday(r.date)
             for s in M.classify(m.in_range(wk, wk + timedelta(days=7)), m, cfg, season):
                 if s.kind == "race" and s.act.day == r.date:
-                    results[r.date] = s
-    rows = []
-    for r in season.races:
-        past = r.date < today
+                    out[r.date] = s
+    return out
+
+
+def season_page(m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
+    today = now.date()
+    if season.missing or not (season.races or season.phases):
+        return ('<section class="field head"><div class="in"><h1>No season plan yet</h1><p class="lead">Copy '
+                '<code>config.example.toml</code> to <code>private/config.toml</code> and fill in '
+                '<code>[season]</code>, races, phases and weekly targets.</p></div></section><main></main>')
+
+    first = M.monday(season.week1_start or M.monday(today) - timedelta(weeks=16))
+    # the season's own span; a finished season doesn't stretch out to today
+    last_day = max([r.date for r in season.races] + [p.end for p in season.phases], default=today)
+    starts = [first + timedelta(weeks=i) for i in range((last_day - first).days // 7 + 1)]
+    plan = [season.targets(w)["run_km"] for w in starts]
+    done = [sum(a.km for a in m.in_range(w, w + timedelta(days=7)) if a.sport == "run") if w <= today else None for w in starts]
+    cur = next((i for i, w in enumerate(starts) if w <= today < w + timedelta(days=7)), None)
+    results = race_results(m, cfg, season, today)
+
+    weeks = []
+    for i, w in enumerate(starts):
+        bits = [f"{week_label(season, w)} from {w:%d %b}"]
+        bits += [f"{done[i]:.0f} km done"] if done[i] is not None else []
+        bits += [f"{plan[i]:g} km planned"] if plan[i] else []
+        weeks.append(C.SeasonWeek(w, plan[i], done[i], "\n".join(bits), i == cur))
+    spans = []
+    for p in season.phases:
+        idx = [i for i, w in enumerate(starts) if p.start <= w + timedelta(days=3) <= p.end]
+        if idx:
+            spans.append((p, idx[0], idx[-1]))
+    nxt = season.next_race(today)
+    main_race = season.next_race(today, a_only=True) or nxt
+    ribbon = C.season_ribbon(
+        weeks, [(p.name, a, b, f"{p.name}\n{p.start:%d %b} to {p.end:%d %b}", p.recovery) for p, a, b in spans],
+        [(r.date, r.short, r.priority == "A", r is nxt, f"{r.name}\n{r.date:%a %d %b}") for r in season.races
+         if first <= r.date <= last_day], season.phase_short)
+
+    if main_race:
+        days = (main_race.date - today).days
+        big = "Today" if days <= 0 else "1 day" if days == 1 else f"{days} days" if days < 14 else f"{round(days / 7)} weeks"
+        head = f'<p class="over">{escape(main_race.name)}, {main_race.date:%a %d %B}</p><h1>{big}</h1>'
+        lead = "The main race on the plan" if main_race.priority == "A" else "The next race on the plan"
+    else:
+        head, lead = '<p class="over">Season</p><h1>Done</h1>', "No more races on the plan"
+    # done against planned over the weeks that are finished and had a target
+    full = [(a, t) for i, (a, t) in enumerate(zip(done, plan)) if a is not None and t and i != cur and starts[i] < today]
+    ran, planned = sum(a for a, _ in full), sum(t for _, t in full)
+    facts = []
+    if nxt and nxt is not main_race:
+        facts.append((countdown((nxt.date - today).days), f"until {escape(nxt.name)}"))
+    if planned:
+        facts.append((f"{ran / planned:.0%}", f"of the plan run so far, {ran:.0f} of {planned:.0f} km"))
+    here = next(((p, a, b) for p, a, b in spans if cur is not None and a <= cur <= b), None)
+    if here:
+        p, a, b = here
+        facts.append((f"{cur - a + 1} of {b - a + 1}", f"weeks into the {escape(p.name)} phase"))
+    track = "" if planned else "<p>No weekly targets yet. Add them with the Coach button, or as phases in the config.</p>"
+
+    def week_row(i: int) -> str:
+        w, a, t = starts[i], done[i], plan[i]
+        zones = M.run_km_zones(cfg, t)
+        if a is None:                    # still ahead: only where the target sits
+            zones = [z for z in zones if z[2] == "good"]
+        rc = cfg["runs"]
+        st = ("neutral" if not t or a is None else
+              M.band_verdict(a, t, t, rc["run_km_tolerance"], rc.get("run_km_amber_under", 0.0),
+                             rc.get("run_km_amber_over", 0.0), i != cur))
+        races = "".join(f'<span class="wr">{escape(r.name)}</span>' for r in season.races if w <= r.date < w + timedelta(days=7))
+        km = (num(f"{a:.0f}", f"of {t:g}" if t else "km") if a is not None else f'<span>{f"{t:g} km" if t else DASH}</span>')
+        bar = C.gauge(a, zones, 0, max((t or 0) * 1.35, (a or 0) * 1.05, 10), st, fill=True) if t or a else '<span class="gauge"></span>'
+        return (f'<li class="wkr st-{st}{" now" if i == cur else ""}">{icon(st)}<span class="w-l">{week_label(season, w)}'
+                f'<small>{w:%d %b}</small></span>{bar}<span class="r-v">{km}</span>{races}</li>')
+
+    phases = ""
+    for p, a, b in spans:
+        here = cur is not None and a <= cur <= b
+        past = [(done[i], plan[i]) for i in range(a, b + 1) if done[i] is not None and plan[i] and i != cur]
+        ahead_km = sum(plan[i] or 0 for i in range(a, b + 1))
+        km = (f"{sum(x for x, _ in past):.0f} of {sum(t for _, t in past):.0f} km" if past
+              else f"{ahead_km:.0f} km planned" if ahead_km and not here else "")
+        when_ = "now" if here else "done" if b < (cur if cur is not None else len(starts)) and p.end < today else f"in {countdown((p.start - today).days)}"
+        n = b - a + 1
+        phases += (f'<details class="phase{" here" if here else ""}"{" open" if here else ""}><summary><h3>{escape(p.name)}</h3>'
+                   f'<span class="ph-d">{p.start:%d %b} to {p.end:%d %b}, {n} week{"s" if n > 1 else ""}</span>'
+                   f'<span class="ph-k">{km}</span><span class="ph-w">{when_}</span></summary>'
+                   f'<ul>{"".join(week_row(i) for i in range(a, b + 1))}</ul></details>')
+
+    def race_row(r: S.Race) -> str:
         res = results.get(r.date)
         if res:
             a = res.act
-            detail = (f"{hmin(a.duration_s)} · {mmss(a.pace)}/km" + (f" · HR {a.avg_hr:.0f}" if a.avg_hr else ""))
-        elif past:
-            detail = '<span class="dim">no activity found</span>'
+            text = f"<b>{hmin_s(a.duration_s)}</b> {mmss(a.pace)}/km" + (f", HR {a.avg_hr:.0f}" if a.avg_hr else "")
+        elif r.date < today:
+            text = "no activity found"
         else:
-            detail = f"in {countdown((r.date - today).days)}"
-        rows.append(f'<li class="race{" past" if past else ""}{" a" if r.priority == "A" else ""}">'
-                    f'<span class="rd">{r.date:%d %b}</span><span class="rn">{escape(r.name)}</span>'
-                    f'<span class="rx">{detail}</span></li>')
+            text = f"<b>{countdown((r.date - today).days)}</b>"
+        return (f'<li class="race{" a" if r.priority == "A" else ""}"><span class="rd">{r.date:%d %b}</span>'
+                f'<span class="rn">{escape(r.name)}</span><span class="rx">{text}</span></li>')
 
-    first = season.week1_start or M.monday(today) - timedelta(weeks=16)
-    # the season's own span; a finished season doesn't stretch out to today
-    last_day = max([r.date for r in season.races] + [p.end for p in season.phases], default=today)
-    weeks = []
-    wk = M.monday(first)
-    while wk <= last_day:
-        weeks.append(wk)
-        wk += timedelta(days=7)
-    actual = [sum(a.km for a in m.in_range(w, w + timedelta(days=7)) if a.sport == "run") if w <= today else None
-              for w in weeks]
-    targets = [season.targets(w)["run_km"] for w in weeks]
-    labels = [week_label(season, w) for w in weeks]
-    cur = next((i for i, w in enumerate(weeks) if w <= today < w + timedelta(days=7)), None)
-    phases = []
-    for p in season.phases:
-        idx = [i for i, w in enumerate(weeks) if p.start <= w + timedelta(days=3) <= p.end]
-        if idx:
-            phases.append((p.name, idx[0], idx[-1],
-                           f"{p.name} · {p.start:%d %b} – {p.end:%d %b}"
-                           + (" · recovery: running-share rule off" if p.recovery else "")))
-    tips = []
-    for i, (w, a, t) in enumerate(zip(weeks, actual, targets)):
-        ph = season.targets(w)["phase"]
-        bits = [f"{labels[i]} · {w:%d %b}"]
-        if a is not None:
-            bits.append(f"{a:.0f} km run")
-        if t:
-            bits.append(f"plan {t:g} km")
-        if ph:
-            bits.append(ph)
-        tips.append(" · ".join(bits))
-    chart = C.season_bars(labels, actual, targets, cur, tips, phases, short=season.phase_short)
-    no_plan = ("" if any(targets) else
-               '<p class="note">No weekly targets yet — use the Coach button, or add phases or weeks to the config.</p>')
-    return f"""<section class="card">{hero}<ul class="races">{"".join(rows)}</ul></section>
-<section class="card"><h2>Running km across the season</h2>
-<div class="legend"><span class="lg"><i class="sw s1"></i>actual</span><span class="lg"><i class="sw plan"></i>plan</span><span class="lg"><i class="sw rec"></i>recovery phase</span></div>
-<div class="scrollx">{chart}</div>{no_plan}</section>"""
+    ahead = "".join(race_row(r) for r in season.races if r.date >= today and r.date not in results)
+    past = "".join(race_row(r) for r in reversed(season.races) if r.date < today or r.date in results)
+    return f"""<section class="field head season"><div class="in"><div class="head-t">{head}<p class="lead">{lead}</p>{track}</div>{fact_list(facts)}{ribbon}
+<p class="legend">{sw("dn", "run")}{sw("pl", "planned")}{sw("fl", "race")}</p></div></section>
+<main><div class="in two">
+<section><h2>Phase by phase</h2><p class="sub">Running km per week against the plan.</p>{phases or '<p class="sub">No phases in the plan yet.</p>'}</section>
+<section class="races">{f"<h2>Races ahead</h2><ul>{ahead}</ul>" if ahead else ""}{f"<h2>Results</h2><ul>{past}</ul>" if past else ""}</section>
+</div></main>"""
 
 
 # --------------------------------------------------------------------------
 # health
 # --------------------------------------------------------------------------
+HRV_STATUS = {"BALANCED": "good", "UNBALANCED": "warn", "LOW": "warn", "POOR": "act"}      # Garmin's own words
+
+
+def rolling(vals: list[float | None], n: int = 7, need: int = 3) -> list[float | None]:
+    """Average of the last n days, from at least `need` readings."""
+    out: list[float | None] = []
+    for i in range(len(vals)):
+        have = [v for v in vals[max(0, i - n + 1):i + 1] if v is not None]
+        out.append(statistics.fmean(have) if len(have) >= need else None)
+    return out
+
+
 def health_page(m: Model, cfg: dict, now: datetime) -> str:
     today = now.date()
-    d90 = [today - timedelta(days=89 - i) for i in range(90)]
-    xl90 = [(i, f"{d:%d.%m}") for i, d in enumerate(d90) if i % 14 == 0]
+    N = 90
+    days = [today - timedelta(days=N - 1 - i) for i in range(N)]
+    xl = [(i, f"{d:%d %b}") for i, d in enumerate(days) if (N - 1 - i) % 21 == 7]
+    nights = [n if (n := m.nights.get(d)) and n.hours else None for d in days]
+    hc, sc, lc = cfg["health"], cfg["sleep"], cfg["load"]
+    mean = lambda vals: statistics.fmean(vals) if vals else None
+    tips = lambda vals, f: [f"{d:%a %d %b}\n{f(v)}" if v is not None else "" for d, v in zip(days, vals)]
+    off: list[str] = []             # the signals the headline names
+    panels, glance = [], []
 
-    rhr = [m.nights[d].rhr if d in m.nights else None for d in d90]
-    rhr_now = next((v for v in reversed(rhr) if v), None)
-    rhr_3 = [v for v in rhr[-3:] if v]
-    rhr_30 = [v for v in rhr[-30:] if v]
-    rhr_avg = statistics.fmean(rhr_30) if rhr_30 else None
-    rhr_chart = C.day_line(90, [("var(--s4)", rhr, "line")], None, xl90, None, width=720, height=150,
-                           tips=[f"{d:%a %d %b}: {v:.0f} bpm" if v else "" for d, v in zip(d90, rhr)])
+    def add(name: str, title: str, value: str, note: str, chart: str, status: str, legend: str) -> None:
+        if status in ("warn", "act"):
+            off.append(name)
+        key = title.lower().replace(" ", "-")
+        panels.append(f'<div id="{key}">{panel(title, value, note, chart, legend, status)}</div>')
+        glance.append(f'<li><a href="#{key}">{icon(status)}<span>{title}</span>{value}</a></li>')
 
-    d30 = d90[-30:]
-    keys = [("deep", "deep_s"), ("light", "light_s"), ("rem", "rem_s"), ("awake", "awake_s")]
-    stacks = [(cls, [((getattr(m.nights[d], k) or 0) / 3600 if d in m.nights and m.nights[d].hours else 0)
-                     for d in d30]) for cls, k in keys]
-    missing = [not (d in m.nights and m.nights[d].hours) for d in d30]
-    tips = [(f"{d:%a %d %b}: {m.nights[d].hours:.1f} h · score {m.nights[d].score or 0:.0f}"
-             if not miss else f"{d:%a %d %b}: no sleep data") for d, miss in zip(d30, missing)]
-    stages = C.stacked_days([f"{d:%d.%m}" for d in d30], stacks, tips, missing, width=720)
-    hrs = [m.nights[d].hours for d in d30 if d in m.nights and m.nights[d].hours]
-    needs = [m.nights[d].need_min for d in d30 if d in m.nights and m.nights[d].need_min]
-    need = statistics.fmean(needs) if needs else None      # average, to compare with the average
-    beds = [M.bedtime_minutes(m.nights[d].bedtime) for d in d30 if d in m.nights and m.nights[d].bedtime]
-    wakes = [n.wake.hour * 60 + n.wake.minute for d in d30 if (n := m.nights.get(d)) and n.wake]
-    cons = statistics.fmean([statistics.pstdev(beds), statistics.pstdev(wakes)]) if len(beds) > 1 and len(wakes) > 1 else None
-    hc = cfg["health"]
-    cons_st = ("none" if cons is None else "good" if cons < hc["consistency_good_min"]
-               else "warn" if cons < hc["consistency_warn_min"] else "act")
-    gaps = sum(missing)
+    dots, avg = sw("raw", "single days"), sw("line", "7-day average")
 
-    if not rhr_3:
-        rhr_cell = cell("Last 3 nights", DASH, "", "none",
-                        sub=f"last reading {rhr_now:.0f} bpm" if rhr_now else "")
+    # HRV, against Garmin's own baseline
+    hrv = [m.hrv.get(d) for d in days]
+    last = next((h for h in reversed(hrv) if h), None)
+    base = next(((h.base_low, h.base_high) for h in reversed(hrv) if h and h.base_low and h.base_high), None)
+    st = HRV_STATUS.get(((last.status if last else None) or "").upper(), "none" if last is None else "neutral")
+    add("HRV", "HRV", num(f"{last.weekly_avg:.0f}" if last and last.weekly_avg else DASH, f"normal {base[0]:.0f}–{base[1]:.0f}" if base else "ms"),
+        (f"Garmin calls it {escape((last.status or 'unknown').lower())}. " if last else "")
+        + f"This is Garmin's baseline; Today judges against your own range {cfg['readiness']['hrv_low']}–{cfg['readiness']['hrv_high']}.",
+        C.daily(N, xl, "HRV, last 90 days", line=[h.weekly_avg if h else None for h in hrv],
+                dots=[h.last_night if h else None for h in hrv], band=base,
+                tips=[f"{d:%a %d %b}\nnight {h.last_night or 0:.0f}, 7-day {h.weekly_avg or 0:.0f}" if h else "" for d, h in zip(days, hrv)]),
+        st, dots + avg + sw("band", "Garmin's baseline"))
+
+    # resting heart rate, against the last 30 days
+    rhr = [n.rhr if (n := m.nights.get(d)) else None for d in days]
+    last3, last30 = [v for v in rhr[-3:] if v], [v for v in rhr[-30:] if v]
+    norm, up = mean(last30), hc["rhr_rise_bpm"]
+    if last3 and norm:
+        now3 = statistics.fmean(last3)                    # the judged number is the 3-night mean
+        st = "warn" if now3 - norm >= up else "good"
+        note = (f"{now3 - norm:+.0f} bpm against your normal, often fatigue or illness." if st == "warn"
+                else f"Average of the last 3 nights. {up} bpm above normal would turn amber.")
+        value = num(f"{now3:.0f}", f"normal {norm:.0f}")
     else:
-        # the judged number is the 3-night mean, so that is the one shown
-        mean3 = statistics.fmean(rhr_3)
-        rise = mean3 - rhr_avg if rhr_avg else 0.0
-        last = f"last night {rhr[-1]:.0f} bpm" if rhr[-1] else "no reading last night"
-        rhr_cell = cell("Last 3 nights", f"{mean3:.0f} bpm", "", "warn" if rise >= hc["rhr_rise_bpm"] else "good",
-                        sub=(f"{rise:+.0f} bpm vs normal \u2014 fatigue or illness? · {last}" if rise >= hc["rhr_rise_bpm"]
-                             else f"within your normal · {last}"))
-    avg_h = statistics.fmean(hrs) if hrs else None
-    if avg_h is None:
-        sleep_cell = cell("30-night average", DASH, "", "none")
-    elif need:
-        short = need / 60 - avg_h
-        sleep_cell = cell("30-night average", f"{avg_h:.1f} h", f"/ {need / 60:.1f} h", "warn" if short > hc["sleep_short_h"] else "good",
-                          sub=f"{short:.1f} h under your need" if short > hc["sleep_short_h"] else "meets your need")
-    else:
-        sleep_cell = cell("30-night average", f"{avg_h:.1f} h")
-    bed_mean = statistics.fmean(beds) if beds else None
-    wake_txt = (f"{int(statistics.fmean(wakes)) // 60:02d}:{int(statistics.fmean(wakes)) % 60:02d}" if wakes else DASH)
-    bed_target = (S.bedtime_target_minutes(cfg) - 720) % 1440
-    bed_cell = cell("Typical bed / wake", f"{clock_noon(bed_mean)} \u2013 {wake_txt}", "",
-                    "none" if bed_mean is None else ("warn" if bed_mean > bed_target else "good"),
-                    sub=f"bedtime target \u2264 {cfg['sleep']['bedtime_target']}")
+        seen = next((v for v in reversed(rhr) if v), None)
+        st, value, note = "none", num(DASH), f"Last reading {seen:.0f} bpm." if seen else "No readings."
+    add("resting heart rate", "Resting heart rate", value, note,
+        C.daily(N, xl, "Resting heart rate, last 90 days", line=rolling(rhr), dots=rhr,
+                band=(norm - up, norm + up) if norm else None, tips=tips(rhr, lambda v: f"{v:.0f} bpm")),
+        st, dots + avg + sw("band", f"30-day normal ±{up}"))
 
-    hv = [m.hrv[d] if d in m.hrv else None for d in d90]
-    base = next(((h.base_low, h.base_high) for h in reversed(hv) if h and h.base_low and h.base_high), None)
-    hrv_chart = C.day_line(90, [("var(--s2)", [h.last_night if h else None for h in hv], "line"),
-                                ("var(--s1)", [h.weekly_avg if h else None for h in hv], "line")],
-                           base, xl90, None, width=720, height=170,
-                           tips=[f"{d:%a %d %b}: night {h.last_night or 0:.0f} · 7-day {h.weekly_avg or 0:.0f}"
-                                 if h else "" for d, h in zip(d90, hv)])
-    last_hrv = next((h for h in reversed(hv) if h), None)
-    return f"""<section class="card"><h2>Resting heart rate</h2>
-<div class="mgrid four">{rhr_cell}{cell("30-day average", f"{rhr_avg:.1f} bpm" if rhr_avg else DASH, sub="your normal")}</div>
-<div class="scrollx end">{rhr_chart}</div><div class="note">From overnight sleep data. A sustained rise of 5–7 bpm usually means fatigue or illness.</div></section>
-<section class="card"><h2>Sleep stages · 30 nights</h2>
-<div class="legend"><span class="lg"><i class="sw deep"></i>Deep</span><span class="lg"><i class="sw light"></i>Light</span><span class="lg"><i class="sw rem"></i>REM</span><span class="lg"><i class="sw awake"></i>Awake</span></div>
-<div class="scrollx end">{stages}</div>
-<div class="mgrid four">
-{sleep_cell}
-{cell("Sleep need", f"{need / 60:.1f} h" if need else DASH, sub="Garmin's estimate, 30-night average")}
-{bed_cell}
-{cell("Consistency", f"±{cons:.0f} min" if cons is not None else DASH, "", cons_st, sub="drift of bed and wake times")}
-</div>{f'<div class="note">{gaps} of the last 30 nights have no sleep recording and are left out of these averages.</div>' if gaps else ""}</section>
-<section class="card"><h2>HRV against Garmin's baseline · 90 days</h2>
-<div class="legend"><span class="lg"><i class="sw s2"></i>overnight</span><span class="lg"><i class="sw s1"></i>7-day average</span><span class="lg"><i class="sw band"></i>Garmin balanced range</span></div>
-<div class="scrollx end">{hrv_chart}</div>
-<div class="note">{f"Status {escape((last_hrv.status or '').title())} · range {base[0]:.0f}–{base[1]:.0f} ms. " if last_hrv and base else ""}Garmin's status follows the 7-day average, so one low night can sit under the band while the status still reads balanced. The home page judges HRV against your own target band ({cfg["readiness"]["hrv_low"]}–{cfg["readiness"]["hrv_high"]}) instead.</div></section>"""
+    # how long, against Garmin's estimate of the need
+    hours = [n.hours if n else None for n in nights]
+    h30 = mean([v for v in hours[-30:] if v])
+    need = mean([n.need_min for n in nights[-30:] if n and n.need_min])
+    need = need / 60 if need else None
+    short = need - h30 if need and h30 else None
+    st = "none" if h30 is None else "neutral" if short is None else "warn" if short > hc["sleep_short_h"] else "good"
+    add("sleep length", "Sleep length", num(f"{h30:.1f}" if h30 else DASH, f"h, need {need:.1f}" if need else "h"),
+        "Average of the last 30 nights. " + ("" if short is None else f"{short:.1f} h short of your need." if st == "warn" else "That covers your need."),
+        C.daily(N, xl, "Sleep length, last 90 days", line=rolling(hours), dots=hours,
+                ref=need, tips=tips(hours, lambda v: f"{hmin(v * 3600)} h")),
+        st, dots + avg + (sw("rule", "your need") if need else ""))
+
+    # bedtime, and how regular it is
+    beds = [M.bedtime_minutes(n.bedtime) if n and n.bedtime else None for n in nights]
+    wakes = [n.wake.hour * 60 + n.wake.minute if n and n.wake else None for n in nights]
+    b30, w30 = [v for v in beds[-30:] if v is not None], [v for v in wakes[-30:] if v is not None]
+    bed_t = (S.bedtime_target_minutes(cfg) - 720) % 1440
+    bed7 = M.mean_bedtime(m, today)
+    drift = statistics.fmean([statistics.pstdev(b30), statistics.pstdev(w30)]) if len(b30) > 1 and len(w30) > 1 else None
+    drift_st = ("neutral" if drift is None else "good" if drift < hc["consistency_good_min"]
+                else "warn" if drift < hc["consistency_warn_min"] else "act")
+    st = "none" if bed7 is None else M.worst("warn" if bed7 > bed_t else "good", drift_st)
+    regular = {"good": "Bed and wake times are regular", "warn": "Bed and wake times drift",
+               "act": "Bed and wake times are far too irregular"}.get(drift_st)
+    wake = mean(w30)
+    lo = min([bed_t - 60, *[v for v in beds if v is not None]]) // 60 * 60
+    hi = -(-max([bed_t + 60, *[v for v in beds if v is not None]]) // 60) * 60
+    hi, lo = min(hi, bed_t + 240), max(lo, bed_t - 180)            # one nap or night flight must not flatten the rest
+    add("bedtime", "Bedtime", num(clock_noon(bed7), f"by {sc['bedtime_target']}"),
+        "Average of the last 7 nights." + (f" You usually wake at {int(wake) // 60:02d}:{int(wake) % 60:02d}." if wake else "")
+        + (f" {regular} (±{drift:.0f} min)." if regular else ""),
+        C.daily(N, xl, "Bedtime, last 90 days", line=rolling(beds), dots=beds, ref=bed_t, fmt=clock_noon,
+                y_range=(lo, hi), ticks=[lo + 60 * k for k in range(int((hi - lo) // 60) + 1) if (hi - lo) <= 240 or k % 2 == 0],
+                late=lambda v: v > bed_t, invert=True, tips=tips(beds, clock_noon)),
+        st, sw("raw", "in time") + sw("raw late", "later") + avg + sw("rule", f"target {sc['bedtime_target']}"))
+
+    # sleep score
+    score = [n.score if n else None for n in nights]
+    s7 = rolling(score)[-1]
+    add("sleep score", "Sleep score", num(f"{s7:.0f}" if s7 else DASH, f"solid from {sc['solid_score']}"),
+        f"Average of the last 7 nights. A night counts as solid from {sc['solid_score']}, with {sc['solid_hours']:g} h or more.",
+        C.daily(N, xl, "Sleep score, last 90 days", line=rolling(score), dots=score, ref=sc["solid_score"],
+                late=lambda v: v < sc["solid_score"], tips=tips(score, lambda v: f"score {v:.0f}")),
+        "none" if s7 is None else "neutral", sw("raw", "solid score") + sw("raw late", "below") + avg + sw("rule", f"solid from {sc['solid_score']}"))
+
+    # load
+    ts = M.today_state(m, cfg, now)
+    ratio = [m.load[d].ratio if d in m.load else None for d in days]
+    ac = ts.acwr
+    add("training load", "Load ratio", num(f"{ac.value:.2f}" if ac.value is not None else DASH, f"band {lc['acwr_low']:g}–{lc['acwr_high']:g}"),
+        "Recent load against what you're used to, 7-day average. Above the band the ramp outruns the base.",
+        C.daily(N, xl, "Load ratio, last 90 days", line=ratio, band=(lc["acwr_low"], lc["acwr_high"]),
+                tips=tips(ratio, lambda v: f"{v:.2f}")), ac.status, sw("line", "acute ÷ chronic load") + sw("band", "band"))
+
+    # stages: a typical night per week
+    keys = [("deep", "Deep", "deep_s"), ("rem", "REM", "rem_s"), ("light", "Light", "light_s"), ("awake", "Awake", "awake_s")]
+    cols = []
+    for k in range(11, -1, -1):
+        part = [n for n in nights[N - 7 * (k + 1):N - 7 * k] if n]
+        means = [(cls, name, mean([(getattr(n, a) or 0) / 3600 for n in part]) or 0.0) for cls, name, a in keys]
+        end = today - timedelta(days=7 * k)
+        cols.append(C.Col(f"{end:%d %b}", "\n".join([f"7 nights to {end:%d %b}", *(f"{name} {hmin(v * 3600)} h" for _, name, v in means)])
+                          if part else f"7 nights to {end:%d %b}\nno sleep data", [(cls, v) for cls, _, v in means], now=k == 0))
+    # this week against the 90 days
+    cmp_ = ""
+    for cls, name, attr in keys:
+        week = mean([getattr(n, attr) / 3600 for n in nights[-7:] if n and getattr(n, attr) is not None])
+        usual = mean([getattr(n, attr) / 3600 for n in nights if n and getattr(n, attr) is not None])
+        if week is None or usual is None:
+            continue
+        diff = round((week - usual) * 60)
+        cmp_ += (f'<li><i class="sw {cls}"></i><span>{name}</span><b>{hmin(week * 3600)}</b>'
+                 f'<span class="cd">{f"{chr(43) if diff > 0 else chr(8722)}{abs(diff)} min" if abs(diff) >= 5 else "as usual"}</span></li>')
+    gaps = sum(n is None for n in nights[-30:])
+    stages = (f'<section class="stages"><h2>What a night is made of</h2><p class="sub">An average night per week, in hours. '
+              f'The list compares the last 7 nights with your last 90.</p><div class="st-g">{C.columns(cols, "Sleep stages per week", 210, every=3)}'
+              f'<ul class="cmp">{cmp_}</ul></div>'
+              f'{f"<p class=sub>{gaps} of the last 30 nights have no sleep recording and are left out of every average.</p>" if gaps else ""}</section>')
+
+    if off:
+        names = off[0] if len(off) == 1 else ", ".join(off[:-1]) + " and " + off[-1]
+        head = f"{len(off)} off track"
+        lead = f"Look at {names}"
+    else:
+        head, lead = "All normal", "Every signal is inside its normal range"
+    return f"""<section class="field head"><div class="in"><div class="head-t"><p class="over">Body signals</p><h1>{head}</h1><p class="lead">{lead}</p>
+<p>The last 90 days, each signal against what is normal for you.</p></div><ul class="glance">{"".join(glance)}</ul></div></section>
+<main><div class="in"><div class="panels">{"".join(panels)}</div>{stages}</div></main>"""
 
 
 # --------------------------------------------------------------------------
 # page shell
 # --------------------------------------------------------------------------
-CSS = """
-:root{color-scheme:light dark;
- --plane:#f6f6f4;--surface:#fdfdfc;--ink:#121211;--ink2:#52514e;--muted:#87867f;--grid:#e8e7e1;--axis:#c9c8c0;
- --line:rgba(0,0,0,.09);--hl:rgba(0,0,0,.04);
- --s1:#2a78d6;--s2:#eb6834;--s4:#c98500;--good:#0ca30c;--warn:#fab219;--act:#d03b3b;--none:#a9a8a1;
- --t-good:#006300;--t-warn:#8a6100;--t-act:#c22f2f;
- --band:rgba(42,120,214,.13);--deep:#184f95;--light:#2a78d6;--rem:#86b6ef;--awake:#c9c8c0;
- --ph-a:#ecebe6;--ph-b:#e2e1da;--ph-rec:#dce8f6}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
- --plane:#0d0d0d;--surface:#1a1a19;--ink:#f3f3f1;--ink2:#c3c2b7;--muted:#8f8e88;--grid:#2b2b29;--axis:#3c3c39;
- --line:rgba(255,255,255,.09);--hl:rgba(255,255,255,.05);
- --s1:#3987e5;--s2:#d95926;--s4:#c98500;--t-good:#33c233;--t-warn:#fab219;--t-act:#f07474;
- --band:rgba(57,135,229,.2);--deep:#1c5cab;--light:#3987e5;--rem:#86b6ef;--awake:#55544f;
- --ph-a:#2a2a28;--ph-b:#343431;--ph-rec:#1d2b3d}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--plane);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;
- -webkit-font-smoothing:antialiased}
-.wrap{max-width:1120px;margin:0 auto;padding:12px 12px 56px}
-a{color:var(--s1)}
-.dim{color:var(--muted)}
-.t-good{color:var(--t-good)}.t-warn{color:var(--t-warn)}.t-act{color:var(--t-act)}
-h2{font-size:13px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
-h2.sec{margin:26px 4px 10px}
-h3{font-size:14px;font-weight:620;margin:0 0 6px}
-.top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:6px 4px 12px}
-.top .hl{font-size:15px;font-weight:650;flex:1 1 100%}
-nav{display:flex;gap:4px}
-nav a{color:var(--ink2);text-decoration:none;font-size:13px;padding:5px 10px;border-radius:7px;border:1px solid var(--line)}
-nav a.on{background:var(--ink);color:var(--plane);border-color:var(--ink)}
-.syncbox{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:12px}
-.btn{font:inherit;font-size:12px;font-weight:600;color:var(--ink);background:var(--surface);border:1px solid var(--line);
- border-radius:7px;padding:5px 11px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
-.btn:disabled{opacity:.6}
-.spin{width:10px;height:10px;border:2px solid var(--axis);border-top-color:var(--ink);border-radius:50%;animation:sp .7s linear infinite}
-@keyframes sp{to{transform:rotate(360deg)}}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
-.pill-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
-.pill{font-size:14px;font-weight:600;letter-spacing:.04em;padding:9px 14px;border-radius:10px}
-.pill b{font-size:20px;margin-left:6px;letter-spacing:.02em}
-.pill.open{background:rgba(12,163,12,.14);color:var(--t-good)}
-.pill.closed{background:rgba(208,59,59,.13);color:var(--t-act)}
-.pill.nodata{background:var(--grid);color:var(--ink2)}
-.reason{font-size:14px;color:var(--ink2);margin:8px 0 12px}
-.night{font-size:14px;margin-top:10px;color:var(--ink2)}
-.checks{margin-top:8px;font-size:13px}
-.checks ul{list-style:none;padding:8px 0 0;margin:8px 0 0;border-top:1px solid var(--line)}
-.checks li{padding:3px 0}
-.checks li span:first-child{display:inline-block;width:20px;font-weight:700}
-.ck-ok span:first-child{color:var(--t-good)}.ck-fail span:first-child{color:var(--t-act)}.ck-nodata span:first-child{color:var(--muted)}
-.mgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.m{border:1px solid var(--line);border-radius:10px;padding:9px 10px;min-width:0}
-.m-l{font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:6px}
-.m-v{font-size:21px;font-weight:650;letter-spacing:-.01em;margin-top:2px;font-variant-numeric:tabular-nums}
-.m-t{font-size:13px;font-weight:500;color:var(--muted);margin-left:5px}
-.m-d{font-size:13px;color:var(--muted);margin-left:5px}
-.m-s{font-size:11.5px;color:var(--ink2);margin-top:2px}
-.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none;background:var(--axis)}
-.st-good .dot,.dot.st-good{background:var(--good)}.st-warn .dot,.dot.st-warn{background:var(--warn)}
-.st-act .dot,.dot.st-act{background:var(--act)}.st-none .dot,.dot.st-none{background:var(--none)}
-.st-warn>.m-v,.st-warn .hero-v{color:var(--t-warn)}.st-act>.m-v,.st-act .hero-v{color:var(--t-act)}
-.st-none>.m-v{color:var(--muted)}
-.m .m-v.split{color:var(--ink);display:flex;flex-wrap:wrap;gap:2px 14px}
-.pt{display:inline-flex;align-items:baseline}
-.pt i{font-style:normal;font-size:13px;font-weight:700;margin-left:5px}
-.pt.ok i{color:var(--t-good)}
-.pt.bad{color:var(--t-act)}.pt.bad .m-t{color:var(--t-act);opacity:.8}
-.pt.unk{color:var(--muted)}
-.wk-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-.wk-head h2{margin:0}
-.grp{margin-top:12px}
-.grp-h{font-size:11.5px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:var(--ink2);
- margin:0 0 7px;padding-bottom:5px;border-bottom:1px solid var(--line)}
-.wk-groups{display:grid;grid-template-columns:minmax(0,1fr);gap:0 14px}
-.mprog{height:5px;border-radius:3px;background:var(--grid);margin-top:6px;overflow:hidden}
-.mprog i{display:block;height:100%;border-radius:3px;background:var(--s1)}
-.st-good .mprog i{background:var(--good)}.st-warn .mprog i{background:var(--warn)}.st-act .mprog i{background:var(--act)}
-.st-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--muted);margin-top:12px}
-.st-legend span{display:inline-flex;align-items:center;gap:5px}
-.st-legend .g{background:var(--good)}.st-legend .w{background:var(--warn)}.st-legend .a{background:var(--act)}.st-legend .n{background:var(--none)}
-.st-legend .bar{width:14px;height:5px;border-radius:3px;background:var(--s1);display:inline-block}
-.nodot{width:8px;height:8px;display:inline-block}
-.hero{margin-bottom:12px}
-.hero .k{font-size:12px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
-.hero-v{font-size:46px;font-weight:700;letter-spacing:-.02em;line-height:1.05;margin:4px 0 6px;font-variant-numeric:tabular-nums}
-.hero-v .m-t{font-size:20px}.hero-v .m-d{font-size:20px}
-.hero-s{font-size:14px;margin-top:6px}
-.tag{font-size:11px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--muted);
- border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-left:6px}
-.herobar{position:relative;height:12px;border-radius:6px;background:var(--grid);overflow:hidden}
-.hb-band{position:absolute;top:0;bottom:0;background:var(--band);box-shadow:inset 0 0 0 1px var(--s1)}
-.hb-in{position:absolute;left:0;top:0;bottom:0;background:var(--s1)}
-.hb-over{position:absolute;top:0;bottom:0;background:var(--act)}
-.runrow{margin-bottom:10px}
-.runrow .m-v{font-size:24px}
-.prog{height:8px;border-radius:4px;background:var(--grid);overflow:hidden;margin-top:5px}
-.prog div{height:100%;background:var(--s1);border-radius:4px}
-.alerts summary{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;cursor:pointer;list-style:none}
-.alerts summary::-webkit-details-marker{display:none}
-.alerts summary h2{margin:0}
-.al-n{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--ink2)}
-.al-n .dot{margin:0}
-.chev{margin-left:auto;width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);
- transform:rotate(-45deg);transition:transform .15s}
-.alerts[open] .chev{transform:rotate(45deg)}
-.alerts[open] summary{margin-bottom:6px}
-.alerts ul{list-style:none;margin:0;padding:0}
-.alerts li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}
-.alerts li:first-child{border-top:0}
-.alerts .dot{margin-top:7px}
-.al-act .dot{background:var(--act)}.al-warn .dot{background:var(--warn)}
-.al-w{font-weight:600;font-size:14px}.al-a{font-size:13px;color:var(--ink2)}
-.al-b{flex:1;min-width:0}
-.al-v{flex:none;width:28px;height:28px;border-radius:7px;border:1px solid var(--line);background:var(--surface);
- color:var(--muted);font:inherit;font-size:13px;font-weight:700;cursor:pointer}
-.al-v:hover{color:var(--ink)}
-.alerts li.seen{opacity:.45}.alerts li.seen .al-v{background:var(--good);border-color:var(--good);color:#fff}
-.al-seen{color:var(--muted);font-weight:500}
-.cnotes{white-space:pre-wrap;font-size:12px;background:var(--plane);border:1px solid var(--line);border-radius:8px;padding:8px;max-height:220px;overflow:auto}
-.sess{border-top:1px solid var(--line)}
-.sess:first-of-type{border-top:0}
-.sess summary{display:grid;grid-template-columns:36px minmax(0,1fr) auto 14px;gap:8px;align-items:center;
- padding:10px 0;cursor:pointer;list-style:none;font-size:14px}
-.sess summary::-webkit-details-marker{display:none}
-.sd{color:var(--muted);font-size:13px}.stt{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sf{color:var(--ink2);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.sdet{padding:0 0 10px 44px;font-size:13px;color:var(--ink2)}
-.sdet p{margin:4px 0}
-table.reps{border-collapse:collapse;margin:4px 0 6px;font-size:13px}
-table.reps th{font-weight:600;color:var(--muted);font-size:11px;text-align:left;padding:2px 12px 4px 0}
-table.reps td{padding:3px 12px 3px 0;border-top:1px solid var(--line)}
-.num{text-align:right;font-variant-numeric:tabular-nums}
-.tgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
-.panel{margin:0}
-.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--ink2);margin:0 0 6px}
-.lg{display:inline-flex;align-items:center;gap:5px}
-.sw{width:10px;height:10px;border-radius:3px;display:inline-block}
-.sw.s1{background:var(--s1)}.sw.s2{background:var(--s2)}.sw.sact{background:var(--act)}.sw.band{background:var(--band)}
-.sw.grey{background:var(--none);border-radius:50%}.sw.warn{background:var(--warn);border-radius:50%}
-.sw.fit{height:2px;background:var(--ink2)}.sw.target{height:2px;background:var(--ink2)}.sw.faint{height:2px;background:var(--ink2);opacity:.55}
-.sw.deep{background:var(--deep)}.sw.light{background:var(--light)}.sw.rem{background:var(--rem)}.sw.awake{background:var(--awake)}
-.note{font-size:12px;color:var(--muted);margin-top:6px}
-.empty{font-size:13px;padding:24px 0}
-.chart{width:100%;height:auto;display:block;overflow:visible}
-.grid{stroke:var(--grid);stroke-width:1}.axis{stroke:var(--axis);stroke-width:1}
-.tick{fill:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}.end{text-anchor:end}.mid{text-anchor:middle}
-.band{fill:var(--band)}.hl{fill:var(--hl)}
-.target{stroke:var(--ink2);stroke-width:2;stroke-dasharray:3 3}
-.bar.s1{fill:var(--s1)}.bar.sact{fill:var(--act)}
-.bar.deep{fill:var(--deep)}.bar.light{fill:var(--light)}.bar.rem{fill:var(--rem)}.bar.awake{fill:var(--awake)}
-.nodata{fill:var(--axis)}
-.line{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.faint{fill:none;stroke-width:1.5;opacity:.55}
-.enddot{stroke:var(--surface);stroke-width:2}
-.dot.dok{fill:var(--s1)}.dot.dgrey{fill:var(--none)}.dot.dwarn{fill:var(--warn)}
-.fit{stroke:var(--ink2);stroke-width:1.5;stroke-dasharray:5 4}
-.ph-a{fill:var(--ph-a)}.ph-b{fill:var(--ph-b)}.ph-rec{fill:var(--ph-rec)}
-.ph-l{fill:var(--ink2);font-size:11px;text-anchor:middle;pointer-events:none}
-.ph-div{stroke:var(--axis);stroke-width:1;stroke-dasharray:2 3}
-.planbar{fill:none;stroke:var(--ink2);stroke-width:1.5}
-.sw.plan{background:transparent;box-shadow:inset 0 0 0 1.5px var(--ink2)}.sw.rec{background:var(--ph-rec)}
-.scrollx{overflow-x:auto;-webkit-overflow-scrolling:touch}
-.badge{background:var(--warn);color:#121211;border-radius:9px;font-size:11px;padding:0 6px;line-height:16px}
-dialog.coach{border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);
- padding:16px 18px;width:min(640px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto}
-dialog.coach::backdrop{background:rgba(0,0,0,.45)}
-.coach h2{margin:0 0 4px}.coach h3{margin:14px 0 6px}
-.coach p{font-size:13px;color:var(--ink2);margin:4px 0 8px}
-.coach textarea{width:100%;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);
- background:var(--plane);border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}
-.coach .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
-.coach ul{margin:6px 0;padding-left:18px;font-size:13px}
-.coach .x{position:sticky;top:0;float:right}
-.coach .needs{font-size:13px;margin:6px 0}
-.coach .needs li.miss{color:var(--t-warn)}
-.race-name{font-size:24px;font-weight:700;letter-spacing:-.01em;margin:4px 0 2px}
-.races{list-style:none;margin:10px 0 0;padding:0}
-.race{display:grid;grid-template-columns:62px minmax(0,1fr);gap:2px 10px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
-.race .rx{grid-column:2;font-size:13px;color:var(--ink2)}
-.race.a .rn{font-weight:700}.race.past{opacity:.7}
-.rd{color:var(--muted);font-variant-numeric:tabular-nums}
-code{font-size:13px}
-#tip{position:fixed;z-index:50;pointer-events:none;opacity:0;transition:opacity .1s;background:var(--ink);color:var(--plane);
- padding:6px 9px;border-radius:7px;font-size:12px;max-width:260px}
-@media (max-width:759px){.scrollx svg{min-width:600px}}
-@media (min-width:760px){
- .wrap{padding:20px 20px 64px}
- .top .hl{flex:0 1 auto;font-size:16px}
- .mgrid{grid-template-columns:repeat(4,minmax(0,1fr))}
- .mgrid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
- .mgrid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
- .mgrid.one{grid-template-columns:minmax(0,1fr)}
- .wk-groups{grid-template-columns:2fr 1fr 1fr}
- .tgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
- .hero-v{font-size:56px}
- .card{padding:16px 18px}
-}
-"""
-
-JS = """
-(function(){
-  var tip=document.getElementById('tip');
-  function show(t,x,y){tip.innerHTML=t;tip.style.opacity='1';
-    var w=tip.offsetWidth,h=tip.offsetHeight;
-    tip.style.left=Math.max(6,Math.min(x+12,window.innerWidth-w-6))+'px';
-    tip.style.top=(y-h-12<6?y+16:y-h-12)+'px';}
-  document.addEventListener('mousemove',function(e){var t=e.target.closest&&e.target.closest('[data-tip]');
-    if(t)show(t.getAttribute('data-tip'),e.clientX,e.clientY);else tip.style.opacity='0';});
-  document.addEventListener('click',function(e){var t=e.target.closest&&e.target.closest('[data-tip]');
-    if(t)show(t.getAttribute('data-tip'),e.clientX,e.clientY);else tip.style.opacity='0';});
-})();
-(function(){
-  var dlg=document.getElementById('coachdlg'),btn=document.getElementById('coachbtn');
-  if(!dlg||!btn)return;
-  var data=JSON.parse(document.getElementById('coachdata').textContent);
-  var served=location.protocol==='http:'||location.protocol==='https:';
-  var ans=document.getElementById('coachans'),out=document.getElementById('coachout'),
-      chk=document.getElementById('coachchk'),app=document.getElementById('coachapply');
-  document.getElementById('coachprompt').value=data.prompt;
-  if(!served)document.getElementById('coachpaste').hidden=true;
-  function open(){ if(typeof dlg.showModal==='function')dlg.showModal(); else dlg.setAttribute('open',''); }
-  btn.addEventListener('click',open);
-  document.getElementById('coachclose').addEventListener('click',function(){dlg.close();});
-  // pop up by itself once a day while this or next week is missing a target
-  var key='coachSeen',stamp=data.today+'|'+data.signature;
-  try{ if(data.urgent&&localStorage.getItem(key)!==stamp){ open(); localStorage.setItem(key,stamp); } }catch(e){}
-  document.getElementById('coachcopy').addEventListener('click',function(){
-    var t=document.getElementById('coachprompt'),b=this;
-    function done(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy prompt';},1500);}
-    if(navigator.clipboard){navigator.clipboard.writeText(t.value).then(done,function(){t.select();document.execCommand('copy');done();});}
-    else{t.select();document.execCommand('copy');done();}
-  });
-  function esc(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML;}
-  function show(r,applied){
-    var h='';
-    if(!r.ok)h+='<p class="t-act">'+esc(r.error||'failed')+'</p>';
-    else if(!r.changes.length)h+='<p>Nothing to change: the dashboard already has these values.</p>';
-    else h+='<p>'+(applied?'Saved:':'This will change:')+'</p><ul>'+r.changes.map(function(c){return '<li>'+esc(c)+'</li>';}).join('')+'</ul>';
-    if(r.warnings&&r.warnings.length)h+='<p class="t-warn">Not taken over:</p><ul>'+r.warnings.map(function(c){return '<li>'+esc(c)+'</li>';}).join('')+'</ul>';
-    if(r.notes)h+='<p>Notes from the coach'+(applied?' (saved to private/notes/coach/)':'')+':</p><pre class="cnotes">'+esc(r.notes)+'</pre>';
-    out.innerHTML=h;
-  }
-  function post(mode){
-    return fetch('/api/coach/'+mode,{method:'POST',headers:{'X-Sync':'1','Content-Type':'application/json'},
-      body:JSON.stringify({text:ans.value})}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();});
-  }
-  ans.addEventListener('input',function(){app.disabled=true;});
-  chk.addEventListener('click',function(){
-    chk.disabled=true;out.innerHTML='<p>Checking\u2026</p>';
-    post('preview').then(function(r){show(r,false);app.disabled=!(r.ok&&r.changes.length);})
-      .catch(function(e){out.innerHTML='<p class="t-act">Could not reach serve.py ('+esc(String(e.message))+')</p>';})
-      .then(function(){chk.disabled=false;});
-  });
-  app.addEventListener('click',function(){
-    app.disabled=true;chk.disabled=true;out.innerHTML='<p>Saving and rebuilding\u2026</p>';
-    post('apply').then(function(r){show(r,true);if(r.ok&&r.changes.length){setTimeout(function(){location.reload();},1800);}})
-      .catch(function(e){out.innerHTML='<p class="t-act">Could not reach serve.py ('+esc(String(e.message))+')</p>';})
-      .then(function(){chk.disabled=false;});
-  });
-})();
-document.querySelectorAll('.scrollx.end').forEach(function(e){e.scrollLeft=e.scrollWidth;});  // newest data in view
-(function(){
-  // alerts marked as viewed: kept per browser, keyed by what the alert says
-  var d=document.getElementById('alerts'); if(!d)return;
-  var KEY='alertsViewed',seen={};
-  try{seen=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch(e){}
-  var list=d.querySelector('ul'),items=[].slice.call(d.querySelectorAll('li[data-id]'));
-  var live={};items.forEach(function(li){live[li.getAttribute('data-id')]=1;});
-  Object.keys(seen).forEach(function(k){if(!live[k])delete seen[k];});     // forget alerts that are gone
-  function store(){try{localStorage.setItem(KEY,JSON.stringify(seen));}catch(e){}}
-  function render(){
-    var n={act:0,warn:0},v=0;
-    items.forEach(function(li){
-      var on=!!seen[li.getAttribute('data-id')];
-      li.classList.toggle('seen',on);
-      li.querySelector('.al-v').setAttribute('aria-pressed',on?'true':'false');
-      li.querySelector('.al-v').title=on?'Viewed - click to mark as new':'Mark as viewed';
-      if(on)v++;else n[li.classList.contains('al-act')?'act':'warn']++;
-    });
-    // unviewed first, viewed below, each in the original order
-    function isSeen(li){return !!seen[li.getAttribute('data-id')];}
-    items.filter(function(li){return !isSeen(li);}).concat(items.filter(isSeen))
-      .forEach(function(li){list.appendChild(li);});
-    d.querySelectorAll('.al-n[data-lvl]').forEach(function(c){var k=c.getAttribute('data-lvl');c.querySelector('b').textContent=n[k];c.hidden=!n[k];});
-    var s=d.querySelector('.al-seen');s.querySelector('b').textContent=v;s.hidden=!v;
-  }
-  items.forEach(function(li){li.querySelector('.al-v').addEventListener('click',function(e){
-    e.preventDefault();var id=li.getAttribute('data-id');
-    if(seen[id])delete seen[id];else seen[id]=new Date().toISOString().slice(0,10);
-    store();render();});});
-  store();render();
-  try{ if(localStorage.getItem('alertsOpen')==='1') d.open=true; }catch(e){}
-  function save(){ try{ localStorage.setItem('alertsOpen', d.open?'1':'0'); }catch(e){} }
-  d.addEventListener('toggle',save);
-  window.addEventListener('pagehide',save);   // the page reloads itself after every sync
-})();
-(function(){
-  if(location.protocol!=='http:'&&location.protocol!=='https:')return;
-  if(document.body.getAttribute('data-hosted')==='1')return;     // hosted copy: synced by the scheduled job
-  var AUTO=parseFloat(document.body.getAttribute('data-auto-sync')||'0');
-  var btn=document.getElementById('syncbtn'),at=document.getElementById('syncedat');
-  btn.hidden=false;
-  function busy(on){btn.disabled=on;btn.innerHTML=on?'<span class="spin"></span>Syncing\\u2026':'Sync';}
-  function fail(m){busy(false);at.className='t-act';at.textContent='Sync failed: '+m;}
-  function poll(){fetch('/api/status').then(function(r){return r.json();}).then(function(s){
-    if(s.running){setTimeout(poll,1500);return;} if(s.error){fail(s.error);return;} location.reload();
-  }).catch(function(){fail('lost contact with serve.py');});}
-  function sync(){busy(true);fetch('/api/sync',{method:'POST',headers:{'X-Sync':'1'}})
-    .then(function(r){if(!r.ok)throw new Error(r.status);setTimeout(poll,1500);})
-    .catch(function(){fail('could not reach serve.py');});}
-  btn.addEventListener('click',sync);
-  fetch('/api/status').then(function(r){return r.json();}).then(function(s){
-    if(s.running){busy(true);setTimeout(poll,1500);}
-    else if(AUTO>0&&s.age_seconds!==null&&s.age_seconds>AUTO*3600){sync();}
-  }).catch(function(){});
-})();
-"""
-
-
 def coach_dialog(nd: coach.Needs, prompt_text: str) -> tuple[str, str]:
     """The Coach button and its popup: the prompt to send, and a box for the answer."""
     n = nd.open_items
@@ -1017,7 +921,7 @@ def coach_dialog(nd: coach.Needs, prompt_text: str) -> tuple[str, str]:
     data = json.dumps({"prompt": prompt_text, "urgent": nd.urgent, "today": nd.today.isoformat(),
                        "signature": signature}).replace("</", "<\\/")
     dialog = f"""<dialog id="coachdlg" class="coach">
-<button class="btn x" id="coachclose" aria-label="Close">Close</button>
+<button class="btn x" id="coachclose" type="button">Close</button>
 <h2>Coach update</h2>
 <p>Garmin can't tell the dashboard your plan. These targets come from your coach:</p>
 <ul class="needs">{rows}</ul>
@@ -1035,36 +939,42 @@ def coach_dialog(nd: coach.Needs, prompt_text: str) -> tuple[str, str]:
     return button, dialog
 
 
-def shell(title: str, active: str, header: str, updated: str, body: str, auto_sync: float,
-          coach_ui: tuple[str, str] = ("", ""), hosted: bool = False) -> str:
-    nav = "".join(f'<a href="{href}" class="{"on" if key == active else ""}">{name}</a>'
-                  for key, name, href in NAV)
+def asset(name: str) -> str:
+    return (ASSETS / name).read_text()
+
+
+def shell(title: str, active: str, context: tuple[str, str], synced: datetime | None, body: str, auto_sync: float,
+          coach_ui: tuple[str, str] = ("", ""), hosted: bool = False, field: str = "closed") -> str:
+    nav = "".join(f'<a href="{href}"{" class=on aria-current=page" if key == active else ""}>{name}</a>' for key, name, href in NAV)
+    # always with the day: a phone may show a page that was loaded yesterday
+    asof = (f'<time id="syncedat" data-at="{synced.timestamp():.0f}" datetime="{synced.isoformat()}">Data as of {synced:%a&nbsp;%d&nbsp;%b, %H:%M}</time>'
+            if synced else '<span id="syncedat">Never synced</span>')
+    legend = "".join(f"<span>{icon(s)}{t}</span>" for s, t in STATUS_LABEL.items())
+    svg = f"%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23{FIELD['closed'][1:]}'/%3E%3Cpath d='M5 11h22M5 16h22M5 21h22' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M23 7v18' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">{'<meta name="robots" content="noindex,nofollow">' if hosted else ""}
-<title>{escape(title)}</title><style>{CSS}</style></head>
-<body data-auto-sync="{auto_sync:g}" data-hosted="{1 if hosted else 0}"><div class="wrap">
-<header class="top"><div class="hl">{header}</div><nav>{nav}</nav>
-<div class="syncbox"><span class="dim ver" title="Dashboard version - see CHANGELOG.md">v{version()}</span>
-<span id="syncedat" class="dim">updated {updated}</span>
-{coach_ui[0]}{"" if hosted else '<button id="syncbtn" class="btn" hidden>Sync</button>'}</div></header>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{'<meta name="robots" content="noindex,nofollow">' if hosted else ""}
+<meta name="theme-color" content="{FIELD[field]}"><link rel="icon" href="data:image/svg+xml,{svg}">
+<title>{escape(title)}</title><style>{asset("page.css")}</style><script>{asset("keep.js")}</script></head>
+<body class="f-{field}" data-auto-sync="{auto_sync:g}" data-hosted="{1 if hosted else 0}">
+<header class="top field"><div class="in"><p class="ctx"><b>{context[0]}</b><span>{context[1]}</span></p><nav>{nav}</nav>
+<div class="act">{asof}{coach_ui[0]}{"" if hosted else '<button id="syncbtn" class="btn" type="button" hidden>Sync</button>'}</div></div></header>
 {body}
-</div>{coach_ui[1]}<div id="tip"></div><script>{JS}</script></body></html>
+<footer class="in"><p class="legend">{legend}</p><p>{"Hosted copy, read only. " if hosted else ""}v{version()}</p></footer>
+{coach_ui[1]}<div id="tip" role="status"></div><script>{asset("page.js")}</script></body></html>
 """
 
 
-def header_line(season: S.Season, now: datetime) -> str:
+def header_context(season: S.Season, now: datetime) -> tuple[str, str]:
     today = now.date()
     wk = M.monday(today)
     n = season.week_number(wk)
-    parts = [f"Wk{n}" if n else f"Week of {wk:%d %b}"]
     phase = season.targets(wk)["phase"]
-    if phase:
-        parts.append(f"{escape(phase)} phase")
     race = season.next_race(today, a_only=True) or season.next_race(today)
+    rest = [escape(phase)] if phase else []
     if race:
-        parts.append(f"{escape(race.short)} in {countdown((race.date - today).days)}")
-    return " · ".join(parts)
+        rest.append(f"{escape(race.short)} {'' if race.date == today else 'in '}{countdown((race.date - today).days)}")
+    return f"Week {n}" if n else f"Week of {wk:%d %b}", " · ".join(rest)
 
 
 def build(cache: Path, out: Path, config: Path | None = None,
@@ -1078,21 +988,17 @@ def build(cache: Path, out: Path, config: Path | None = None,
     if hosted:          # coach notes on sessions stay local; the verdicts still apply
         season.sessions = [dataclasses.replace(o, note="") for o in season.sessions]
     m = load_model(cache)
-    auto = float(cfg["app"]["auto_sync_hours"])
-    if m.synced_at:
-        updated = f"{m.synced_at:%H:%M}" if m.synced_at.date() == now.date() else f"{m.synced_at:%d %b %H:%M}"
-    else:
-        updated = "never"
-    head = header_line(season, now)
+    auto = 0.0 if hosted else float(cfg["app"]["auto_sync_hours"])
+    ctx = header_context(season, now)
     cu = ("", "") if hosted else coach_dialog(coach.needs(season, cfg, now.date(), cfg["coach"]["ahead_weeks"]),
                                               coach.prompt(season, cfg, now.date(), m))
-    if hosted:
-        auto = 0.0
-        updated += " · hosted copy"
+    ts = M.today_state(m, cfg, now)
+    hs = M.hard_session(m, cfg, season, now, ts)
+    page = lambda title, key, body, field="closed": shell(title, key, ctx, m.synced_at, body, auto, cu, hosted, field)
     pages = {
-        "dashboard.html": shell("Training", "home", head, updated, home(m, cfg, season, now), auto, cu, hosted),
-        "season.html": shell("Season", "season", head, updated, season_page(m, cfg, season, now), auto, cu, hosted),
-        "health.html": shell("Health", "health", head, updated, health_page(m, cfg, now), auto, cu, hosted),
+        "dashboard.html": page("Today", "home", home(m, cfg, season, now, ts, hs), hs.state),
+        "season.html": page("Season", "season", season_page(m, cfg, season, now)),
+        "health.html": page("Health", "health", health_page(m, cfg, now)),
     }
     out.mkdir(parents=True, exist_ok=True)
     written = []
