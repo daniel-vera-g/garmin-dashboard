@@ -5,6 +5,13 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 features, **patch** = fixes. The running version is shown at the bottom of each page.
 How to release: [docs/releasing.md](docs/releasing.md).
 
+## [2.1.1] - 2026-12-25
+
+### Fixed
+- The 3-hourly refresh would have stopped after 60 days without a change to this repo, a
+  GitHub rule for public repos. Every run now renews the schedule, in a separate job that
+  has no access to any secret.
+
 ## [2.1.0] - 2026-12-25
 
 New look and layout for an at-a-glance overview (#4). No config change, no new Garmin
