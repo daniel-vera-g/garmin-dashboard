@@ -110,7 +110,7 @@ case "${1:-serve}" in
     TOKENS="$(.venv/bin/python -c 'import settings, pathlib; print(pathlib.Path(settings.load_athlete()["sync"]["tokenstore"]).expanduser())')"
     [ -d "$TOKENS" ] || { echo "no Garmin tokens in $TOKENS - run ./run.sh login first"; exit 1; }
     tar -czf - -C "$TOKENS" . | base64 | gh secret set GARMIN_TOKENSTORE_TGZ_B64
-    if ! gh secret list | grep -q '^CACHE_KEY'; then
+    if ! grep -q '^CACHE_KEY' <<< "$(gh secret list)"; then   # no pipe: grep's early exit can't fail it
       openssl rand -base64 32 | gh secret set CACHE_KEY      # set once; it encrypts the cache
     fi
     echo "Secrets updated. Run it now: gh workflow run hosted.yml" ;;
