@@ -122,6 +122,7 @@ targets, dates) are never part of a decision here - they live in the config.
 | Updates apply without a preview step; rejected values are shown on the page | Default | Checks are strict, ranges are limited, undo is one deletion |
 | The prompt names missing targets but repeats no plan values | Default | The coach reads them in the repo, so the page holds nothing extra |
 | The job stays in the public repo and reads the plan with a read-only deploy key | Default | No personal access token to renew. Cost: an update waits for the next run (up to 3 h) |
+| The job renews its own schedule through the API, in a separate job without secrets (v2.1.1) | Owner asked for a safeguard | GitHub stops schedules after 60 days without repo activity. The alternative, an automatic commit every few weeks, needs write access to the code and clutters the history |
 
 **Considered for the plan's home and not used:**
 

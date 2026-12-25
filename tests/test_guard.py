@@ -210,5 +210,17 @@ class NeverShown(unittest.TestCase):
             self.assertNotIn(word, self.cache_text, f"cache contains {word}")
 
 
+class Workflow(unittest.TestCase):
+    """The scheduled job runs in a public repo."""
+
+    def test_the_job_that_may_write_sees_no_secrets_and_runs_no_other_code(self):
+        text = (B.ROOT / ".github" / "workflows" / "hosted.yml").read_text()
+        main, keeper = text.split("\n  keep-schedule:\n")
+        self.assertNotIn(": write", main)
+        self.assertEqual(re.findall(r"\w+: write", keeper), ["actions: write"])
+        for marker in ("secrets.", "uses:", "npx", "pip "):
+            self.assertNotIn(marker, keeper)
+
+
 if __name__ == "__main__":
     unittest.main()

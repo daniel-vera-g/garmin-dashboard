@@ -151,3 +151,25 @@ jobs:
           npx --yes wrangler@3.114.17 pages deploy public \
             --project-name="${{ vars.CF_PAGES_PROJECT }}" --branch=main > /dev/null 2>&1 \
             && echo "deployed" || { echo "deploy failed (check the Cloudflare token and project name)"; exit 1; }
+
+  # GitHub switches the schedule of a public repo off after 60 days without activity in it,
+  # and coach updates land in another repo. Enabling the workflow again restarts that count.
+  # A job of its own: it is the only one that may write, so it gets no secrets and runs no
+  # code but this one call.
+  keep-schedule:
+    if: vars.HOSTED_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the schedule switched on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3; do
+            gh api --silent -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/hosted.yml/enable" \
+              && { echo "schedule ok"; exit 0; }
+            sleep 10
+          done
+          echo "schedule: could not renew it - GitHub may pause it after 60 days"; exit 1
