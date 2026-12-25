@@ -1,7 +1,8 @@
 # Docs
 
 Usage is in [../HOWTO.md](../HOWTO.md), setup and the code map in
-[../README.md](../README.md), open work in [../TODO.md](../TODO.md).
+[../README.md](../README.md), open work as [GitHub issues](https://github.com/daniel-vera-g/garmin-dashboard/issues)
+(index in [../TODO.md](../TODO.md)).
 
 | File | What's in it |
 |---|---|

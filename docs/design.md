@@ -103,7 +103,7 @@ targets, dates) are never part of a decision here - they live in the config.
 | Structured runs also fetch the watch's laps; an ACTIVE step holding several laps is split into reps and recoveries by pace | Default | An extra rep inside one workout step merged two reps and the jog |
 | The coach prompt lists every session of the last two weeks and the exact key names | Default | The coach thought sessions were missing and invented key names |
 
-## Hosted copy (v1.3.0)
+## Hosted copy (v1.3.0, v1.3.1)
 
 | Decision | By | Why |
 |---|---|---|
@@ -111,4 +111,8 @@ targets, dates) are never part of a decision here - they live in the config.
 | Hosted pages are built with `--hosted` (no Coach data, no Sync), a build flag, not a config key | Default | The Coach data is the most personal part; a config key would also switch the local page |
 | Garmin cache between runs encrypted in the Actions cache | Default | ~9 calls per run instead of ~250; caches are readable by PR workflows |
 | Off by default (`HOSTED_ENABLED`) | Default | The public repo must not try to deploy for others |
+| Access app covers `<host>` and `*.<host>` in one application, GitHub as the only login, one allowed email | Owner request ("just GitHub login") | Per-deployment addresses must not bypass the login; Cloudflare's *Restrict previews* covers only `*.<host>` |
+| Config and Garmin tokens live in GitHub secrets (GitHub can decrypt them) | Owner, after asking how decryption works | Needed for refreshes with the Mac off; trade-off documented in hosting.md |
+| `/` redirects to `/dashboard` via `_redirects` (v1.3.1) instead of renaming the page | Default | The build's page names and nav stay the same for local and hosted |
+| Plan updates reach the hosted copy only via `./run.sh hosted-secrets` (for now) | Open, [#3](https://github.com/daniel-vera-g/garmin-dashboard/issues/3) | Better design deferred to its own session |
 

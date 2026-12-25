@@ -27,6 +27,8 @@ leaves `<user>.github.io` open. The deployment artifact would also be downloadab
 | Deployment | Straight to Cloudflare with wrangler; nothing uploaded to GitHub Pages or as a downloadable artifact |
 | Search engines | `X-Robots-Tag: noindex` + `<meta name="robots">` |
 | Garmin rate limits | The encrypted cache keeps each run at ~9 API calls (a cold run backfills ~250 calls once) |
+| Who can read the secrets | `gh` encrypts each secret on the Mac with the repo's public key (libsodium sealed box); GitHub holds the private key and decrypts the secrets only into the job's runner. Secrets are write-only through the UI/API. This means **trusting GitHub with the plaintext**; the alternative (sync on the Mac, upload only the built pages) keeps the tokens off GitHub but only refreshes while the Mac is on |
+| Garmin token exposure | Anyone holding the tokens can use the Garmin account until they expire (about a year **[uncertain: exact lifetime]**). Revoke by changing the Garmin password, then `./run.sh login` + `./run.sh hosted-secrets` |
 | Garmin token expiry | The cache carries the tokens as last refreshed; tokens uploaded later with `./run.sh hosted-secrets` take precedence (the cache remembers which upload it came from) |
 
 ## Setup (once)
@@ -82,7 +84,18 @@ The job log says only **sync ok** / **deployed**, or why it failed:
 | `deploy failed` | Check the Cloudflare token (Pages → Edit) and `CF_PAGES_PROJECT` |
 | `missing secret …` | `./run.sh hosted-secrets` (or the Cloudflare secrets in step 4) |
 
-- After a Coach update or a config edit on the Mac: `./run.sh hosted-secrets`.
+| Symptom (not in the log) | Do |
+|---|---|
+| GitHub login works, then Cloudflare says access denied | The policy email is not your GitHub account's **primary** email: edit the Allow policy (Include → Emails) |
+| `/` still shows the first placeholder upload | Fixed in v1.3.1 (`_redirects`); if it persists it is the browser cache - open `/dashboard` or a private window |
+
+
+- After a Coach update or a config edit on the Mac: `./run.sh hosted-secrets`. Until then
+  the hosted copy judges against the old plan; automating this is open
+  ([#3](https://github.com/daniel-vera-g/garmin-dashboard/issues/3)).
+- Renew the Cloudflare API token before the expiry you gave it (then
+  `gh secret set CLOUDFLARE_API_TOKEN`); expiry warnings are open
+  ([#9](https://github.com/daniel-vera-g/garmin-dashboard/issues/9)).
 - To stop: set `HOSTED_ENABLED` to `false` (and delete the Pages project if wanted).
 - GitHub pauses scheduled workflows after 60 days without repository activity; any
   commit or a manual run re-enables it.
