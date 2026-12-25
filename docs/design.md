@@ -118,38 +118,41 @@ targets, dates) are never part of a decision here - they live in the config.
 
 ## Look and layout (v1.4.0)
 
-Goal ([#4](https://github.com/daniel-vera-g/garmin-dashboard/issues/4)): the state of
-things reads in a few seconds on a phone, the reasons are one tap away.
+Goal ([#4](https://github.com/daniel-vera-g/garmin-dashboard/issues/4)): look at it and
+know what's going on, without looking anything up. Minimal, but not dull.
 
-**Order of a page.** One question answered in the coloured field on top, then what is
-going on, then everything else. Today: *can I go hard?* → the week and what needs
-attention → all targets → sessions → the last 12 weeks.
+**Order of a page.** One answer on top, then what is going on, then everything else.
+Today: *can I go hard?* → the week and what needs attention → all targets → sessions →
+the last 12 weeks.
 
-**The idea behind the look** is a running track: a flat coloured field, five lanes, a
-finish line, condensed numerals like on a race bib. Sections are separated by space and
-hairlines, not boxes in boxes; that, more than anything, is what made it feel cramped.
+**The look.** Black ground (white in light mode), one condensed face for headings and
+figures, space and hairlines instead of boxes. Colour is only used for verdicts, plus
+one blue for amounts and trend lines, so the coloured things are the ones to look at.
 
 | Decision | By | Why |
 |---|---|---|
-| The gate's colour is blue / green, not red / green | Default | Closed is the normal state on most days, not an error; red stays reserved for "act now" |
-| Checks as lanes with progress (`Check.progress`) | Default | "How close" is what you want to know when it's closed |
-| Status = shape + colour (disc, triangle, diamond, ring), with a text label for screen readers | Default | Readable without colour vision and in small sizes |
-| Gauges show the limits as zones; only the judged zone lights up | Default | Replaces "8-12, amber from ..." text; a week in progress must not glow red |
-| Zones come from the same place as the verdicts (`metrics.band_zones` next to `band_verdict`); a test compares them | Default | Two sources would drift apart |
-| Numbers in the colour of their verdict only when amber or red | Owner rule kept | The coloured number is the judged number |
+| Closed is red, open is green | Owner | The standard meaning; a first draft with blue for closed had to be explained |
+| Green, amber, red mean the same everywhere: on target, drifting, act now. White is not judged | Owner | One rule to remember, for numbers, bars and words |
+| No icons or marks for status, sessions or nights | Owner | They had to be looked up. A plain word next to the number says it |
+| Headline 40-48 px, not poster size | Owner | The reasons next to it matter as much as the word |
+| The five checks as thin bars with a short value ("score 65, needs 75") | Default | Which one blocks, and how far off it is, in one look |
+| Week strip: a bar per session in the colour of its verdict, grey = not judged | Default | "Which day went wrong" is the question; the kind of session is a word below |
 | Five checks always visible | Owner rule kept | |
 | Alerts: *act now* open, *drifting* folded when there is something to act on. Replaces "closed by default" | Default, changes an owner rule | Issue #4 asks for what needs attention at a glance |
 | Repeated alerts grouped into one entry with one action | Issue #4 | Six easy runs over the cap are one habit to change, not six messages |
+| *All targets* closed, each group naming what's off | Default | Keeps the page short; nothing off is hidden, the names are on the closed line |
+| Gauges show the limits as zones; only the judged zone lights up | Default | Replaces "8-12, amber from ..." text; a week in progress must not glow red |
+| Zones come from the same place as the verdicts (`metrics.band_zones` next to `band_verdict`); a test compares them | Default | Two sources would drift apart |
 | Trends judge the 7-day average (30 for sleep length), single days are faint dots | Issue #4 | One bad night isn't a trend |
 | Sleep score has no verdict on Health | Default | No target for its average is configured; the nights below the solid score are marked |
-| Week strip: blue ramp for running (easy, long, quality), greys for everything else | Default | Running is what the plan counts; the ramp was checked for contrast and colour blindness in light and dark |
 | System fonts only: a condensed face for figures (Avenir Next Condensed on Apple, Roboto Condensed on Android), the system face for text | Default | Nothing is loaded from elsewhere |
 | Charts: HTML bars in percent, SVG lines with fixed stroke width | Default | Text and lines keep their size on every screen; the old charts shrank on phones |
 | Open sections restored before the first paint (`assets/keep.js`) | Default | No layout shift |
 | `assets/` written into the pages at build time | Default | CSS and JS can be edited and checked as files, the output stays one file per page |
 
-**Colour contrast** (WCAG): text at least 4.5:1 in both modes; marks at least 3:1 except
-amber on white (2.1:1), which is why amber always has its own shape and dark text.
+**Without colour vision:** the value or word next to a colour says the same thing ("low",
+"needs 75", "over"), and screen readers get the verdict as a word. The one exception is
+the week strip, where a bar's verdict is in its tooltip and in the session list below.
 
 Before and after, with made-up data:
 

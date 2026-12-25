@@ -7,7 +7,7 @@ rendered by a small Python pipeline and served locally:
 - **Season** - countdown, every week planned vs run, phases and races
 - **Health** - HRV, resting HR, sleep and load as trends against what's normal for you
 
-![The dashboard on a phone: hard session closed, open, the season, health in dark mode](docs/screenshots/phones.png)
+![The dashboard on a phone: hard session closed, open (light mode), the season, health](docs/screenshots/phones.png)
 
 *Made-up data (`python -m tests.demo`).*
 

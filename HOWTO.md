@@ -41,12 +41,12 @@ a target. Phases and gym targets are still edited by hand (or ask Claude).
 
 ## Alerts
 
-**Needs attention** sits next to the week on Today. *Act now* is always open; *Drifting*
+**Needs attention** sits next to the week on Today. What's red is always open; *Drifting*
 folds away while something more urgent is there. A problem that happened several times
-is one entry with every day listed, and one thing to do about it (the → line). **✓**
-marks an entry as viewed: it moves to *Viewed* and leaves the counts; click it again to
-undo. An entry whose wording changes (new numbers, one more day) shows up as new again.
-Viewed marks and opened sections are kept in this browser.
+is one entry with its days, and one thing to do about it. **Got it** marks an entry as
+viewed: it moves to *Viewed* and leaves the counts; **Undo** brings it back. An entry
+whose wording changes (new numbers, one more day) shows up as new again. Viewed marks and
+opened sections are kept in this browser.
 
 ## Version
 
@@ -76,11 +76,10 @@ Three pages: **Today** answers "can I go hard, how is the week, what needs atten
 **Season** shows the plan against what you ran, **Health** the trends of your body
 signals. The top line has the week, the phase, the next main race and how old the data is.
 
-**Colours mean action, and every colour has its own shape:** green disc = on target,
-amber triangle = drifting, red diamond = act now, hollow ring = **no data** (never
-"neutral"). Nothing to judge yet - a count still in progress, a baseline - has no mark;
-it turns green once reached and amber once it can't be reached any more. Everything
-amber or red also appears under **Needs attention** with what to do.
+**Colours mean the same everywhere:** green = on target, amber = drifting, red = act now.
+White is a number nobody judges, or one that can still get there this week. Missing data
+is a grey dash. Everything amber or red also appears under **Needs attention** with what
+to do.
 
 **Bars show where the limits are.** The faint green, amber and red stretches are the
 rule; the marker (a reading) or the blue fill (an amount that grows) is you. Only the
@@ -98,9 +97,9 @@ week is over, or once the target can no longer be reached (run days).
 
 ## Hard session: open or closed
 
-The big field on top: **green = open, blue = closed**, grey = a reading is missing. The
-five checks are lanes. A lane that reaches the finish line passes; one that falls short
-shows how far along it is (hours waited, recovery time still to run off).
+**Green = open, red = closed**, grey = a reading is missing. The five checks are next to
+it: a full green bar passes, a full amber bar passes but is on the low side, a red bar
+blocks and shows how far along it is (hours waited, recovery time still to run off).
 
 Open only when all five checks pass: readiness not POOR; the last two nights solid;
 24 h since the last sub-T session within cap; 48 h since an over-cap session, a race
@@ -130,13 +129,12 @@ How reps are recognised:
 
 ## This week
 
-One column per day: the height is time, the colour the kind of session, the number
-running km, the mark below it the night before. A mark on a block is that session's
-verdict; tap the block to open the session. The heading says what is left of the
-running target and how much that is per day.
+The two numbers are threshold km and running km against this week's target; the line above
+says what is left. Below, one bar per session: the height is time, the colour its verdict,
+grey = not judged (gym, races). Tap a bar to open the session.
 
-**All targets** below holds the rest, in four groups that show their verdicts while
-closed: **Running** (run days, easy runs, long run), **Load and gym** (load ratio, gym
+**All targets** holds the rest, in four groups. A closed group names what's off, or says
+"on target": **Running** (run days, easy runs, long run), **Load and gym** (load ratio, gym
 sessions), **Sleep and recovery** (solid nights, bedtime, HRV, sleep history) and
 **Bike** (hours, running share, discipline, threshold time).
 
@@ -167,16 +165,16 @@ sessions), **Sleep and recovery** (solid nights, bedtime, HRV, sleep history) an
 
 ## Season
 
-Every week is one column: the pale bar is the plan, the white bar what you ran. A white
-bar above the pale one is a week over plan. Flags are races (brighter = main race), the
-strip underneath the phases, the small arrow today. Hover or tap for the numbers.
+Every week is one column: the grey bar is the plan, the bar in front what you ran, blue =
+this week. Higher than the grey is a week over plan. Thin lines are races (bold = main
+race), the strip underneath the phases. Hover or tap for the numbers.
 **Phase by phase** lists the weeks behind it, with the same limits as on Today.
 
 ## Health
 
 Ninety days per signal: faint dots are single days, the line is the 7-day average, the
-shaded band or dashed line is what's normal or needed for you. The mark next to each
-title judges the current average, not one night. HRV is compared with Garmin's own
+shaded band or dashed line is what's normal or needed for you. The coloured
+number is the current average, not one night. HRV is compared with Garmin's own
 baseline here, while Today uses your own range from the config.
 
 ## Missing data

@@ -11,12 +11,12 @@ New look and layout for an at-a-glance overview (#4). No config change, no new G
 data, and every verdict is computed as before.
 
 ### Added
-- **Today** opens with one field that answers "can I go hard today": green when open,
-  blue when closed, with the earliest opening time. The five checks are lanes that fill
-  up to a finish line, so you see how close each one is.
-- **This week as a strip**, Monday to Sunday: time, kind of session, running km, the
-  night before and each session's verdict. The heading says what's left of the running
-  target and how much that is per day.
+- **Today** opens with the answer to "can I go hard today": green when open, red when
+  closed, with the earliest opening time. The five checks next to it are thin bars with
+  a short value, so you see which one blocks and how far off it is.
+- **This week as a strip**, Monday to Sunday: a bar per session in the colour of its
+  verdict, the kind of session and the running km. The line above says what's left of
+  the running target.
 - **Limits drawn as green / amber / red stretches** next to each number instead of text.
   Tap a line for the rule behind it and the value at the same point last week.
 - **Season**: the whole season in one picture that fits a phone - plan and running done
@@ -32,7 +32,10 @@ data, and every verdict is computed as before.
 - **Alerts are grouped by problem**: the same problem on several days is one entry with
   one action. *Act now* is always open. Alerts already marked as viewed show up once more,
   because the entries changed.
-- Every status is a shape as well as a colour: disc, triangle, diamond, ring.
+- Black ground in dark mode, white in light. Green, amber and red mean the same
+  everywhere; status marks and icons are gone, a plain word says it instead.
+- Alert texts are plainer ("Easy run too hard").
+- The groups under *All targets* are closed and name what's off.
 - On phones the pages sit in a bar at the bottom; controls are at least 40 px high.
 - Bedtime, sleep score and load ratio trends moved from the first page to Health. The
   version moved from the header to the bottom of the page.
