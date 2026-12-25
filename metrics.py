@@ -13,8 +13,9 @@ over, or once the target can no longer be reached.
 """
 from __future__ import annotations
 
-import statistics
+import math
 import re
+import statistics
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -300,13 +301,17 @@ def classify(acts: list[Activity], model: Model, cfg: dict, season: S.Season) ->
 # --------------------------------------------------------------------------
 # weekly summary
 # --------------------------------------------------------------------------
+Zone = tuple[float, float, str]     # from, to, status - one coloured stretch of a gauge
+
+
 @dataclass
 class Metric:
     value: float | None
     target: Any = None              # number, (lo, hi), or None
     status: str = "neutral"
-    prev: float | None = None       # same point last week, for the direction arrow
+    prev: float | None = None       # same point last week
     note: str = ""
+    zones: list[Zone] = field(default_factory=list)   # what the gauge draws; [] = nothing to judge against
 
 
 def _direction(cur: float | None, prev: float | None) -> str:
@@ -369,6 +374,33 @@ def band_verdict(v: float, lo: float, hi: float, green: float, under: float, ove
     return "act" if zone and v < lo * (1 - max(under, green)) - eps else "warn"
 
 
+def band_zones(lo: float, hi: float, green: float, under: float, over: float) -> list[Zone]:
+    """band_verdict's three levels as stretches of the scale, for the gauges. The
+    zone a value sits in is its verdict once the week is over."""
+    zone = under > 0 or over > 0
+    g0, g1 = lo * (1 - green), hi * (1 + green)
+    a0, a1 = lo * (1 - max(under, green)), hi * (1 + max(over, green))
+    cuts = ([(0.0, a0, "act"), (a0, g0, "warn"), (g0, g1, "good"), (g1, a1, "warn"), (a1, math.inf, "act")]
+            if zone else [(0.0, g0, "warn"), (g0, g1, "good"), (g1, math.inf, "warn")])
+    return [z for z in cuts if z[1] > z[0]]
+
+
+def cap_zones(cap: float, above: str) -> list[Zone]:
+    """Green up to and including a cap, `above` beyond it."""
+    return [(0.0, cap, "good"), (cap, math.inf, above)]
+
+
+def range_zones(lo: float, hi: float) -> list[Zone]:
+    """Green inside [lo, hi], amber on either side."""
+    return [(0.0, lo, "warn"), (lo, hi, "good"), (hi, math.inf, "warn")]
+
+
+def run_km_zones(cfg: dict, target: float | None) -> list[Zone]:
+    rc = cfg["runs"]
+    return [] if not target else band_zones(target, target, rc["run_km_tolerance"],
+                                            rc.get("run_km_amber_under", 0.0), rc.get("run_km_amber_over", 0.0))
+
+
 def worst(*statuses: str) -> str:
     order = ["act", "warn", "none", "good", "neutral"]
     present = [s for s in statuses if s in order]
@@ -416,7 +448,10 @@ def week_summary(week_start: date, model: Model, cfg: dict, season: S.Season,
     thr_status = "neutral" if band is None else band_verdict(
         within, band[0], band[1], tol, rc_.get("threshold_amber_under", 0.0),
         rc_.get("threshold_amber_over", 0.0), complete)
-    threshold = Metric(within, band, thr_status, sum(s.within_km for s in prev_sessions))
+    threshold = Metric(within, band, thr_status, sum(s.within_km for s in prev_sessions),
+                       zones=[] if band is None else band_zones(
+                           band[0], band[1], tol, rc_.get("threshold_amber_under", 0.0),
+                           rc_.get("threshold_amber_over", 0.0)))
     over_cap = Metric(over, 0, "act" if over > 0 else "good", sum(s.over_km for s in prev_sessions))
 
     runs = [s for s in sessions if s.act.sport == "run"]
@@ -427,7 +462,7 @@ def week_summary(week_start: date, model: Model, cfg: dict, season: S.Season,
         run_km_v, rk_t, rk_t, tol, cfg["runs"].get("run_km_amber_under", 0.0),
         cfg["runs"].get("run_km_amber_over", 0.0), complete)
     run_km = Metric(run_km_v, rk_t, rk_status,
-                    sum(a.km for a in prev_acts if a.sport == "run"))
+                    sum(a.km for a in prev_acts if a.sport == "run"), zones=run_km_zones(cfg, rk_t))
 
     run_dates = {s.act.day for s in runs}
     rd = len(run_dates)
@@ -456,18 +491,23 @@ def week_summary(week_start: date, model: Model, cfg: dict, season: S.Season,
     easy_avg_hr = Metric(easy_hr, ec["hr_cap_bpm"],
                          "none" if easy_hr is None and easy else
                          ("act" if easy_hr is not None and easy_hr > ec["hr_cap_bpm"]
-                          else ("good" if easy else "neutral")))
+                          else ("good" if easy else "neutral")), zones=cap_zones(ec["hr_cap_bpm"], "act"))
     easy_share = Metric(share, ec["max_share_above"],
                         "none" if share is None and easy else
                         ("act" if share is not None and share >= ec["max_share_above"]
                          else "warn" if share is not None and ec.get("share_green") and share >= ec["share_green"]
-                         else ("good" if easy else "neutral")))
+                         else ("good" if easy else "neutral")),
+                        zones=([(0.0, ec["share_green"], "good"), (ec["share_green"], ec["max_share_above"], "warn")]
+                               if 0 < ec.get("share_green", 0) < ec["max_share_above"]
+                               else [(0.0, ec["max_share_above"], "good")])
+                        + [(ec["max_share_above"], 1.0, "act")])
 
     rides = [s for s in sessions if s.act.sport == "bike"]
     bh = sum(s.act.hours for s in rides)
     bc = cfg["bike"]
     bike_hours = Metric(bh, bc["max_hours"], "warn" if bh > bc["max_hours"] else "good",
-                        sum(a.hours for a in prev_acts if a.sport == "bike"))
+                        sum(a.hours for a in prev_acts if a.sport == "bike"),
+                        zones=cap_zones(bc["max_hours"], "warn"))
 
     equiv = sum(run_equiv_km(s.act, cfg) for s in rides)
     share_v = run_km_v / (run_km_v + equiv) if (run_km_v + equiv) > 0 else None
@@ -480,7 +520,8 @@ def week_summary(week_start: date, model: Model, cfg: dict, season: S.Season,
     prev_eq = sum(run_equiv_km(a, cfg) for a in prev_acts if a.sport == "bike")
     prev_run = sum(a.km for a in prev_acts if a.sport == "run")
     run_share = Metric(share_v, bc["min_run_share"], sh_status,
-                       prev_run / (prev_run + prev_eq) if (prev_run + prev_eq) else None, sh_note)
+                       prev_run / (prev_run + prev_eq) if (prev_run + prev_eq) else None, sh_note,
+                       [(0.0, bc["min_run_share"], "act"), (bc["min_run_share"], 1.0, "good")])
 
     if bc.get("ftp_w"):
         tm = [s.thr_min for s in rides if s.thr_min is not None]
@@ -580,6 +621,8 @@ def acwr_alert(model: Model, cfg: dict, today: date) -> tuple[bool, float | None
     return (this is not None and prev is not None and this > hi and prev > hi), this, prev
 
 
+# Garmin's published levels on its 0-100 scale: Poor, Low, Moderate and up
+READINESS_ZONES: list[Zone] = [(0, 25, "act"), (25, 50, "warn"), (50, 100, "good")]
 READINESS_STATUS = {"PRIME": "good", "HIGH": "good", "MODERATE": "good", "LOW": "warn", "POOR": "act"}
 SLEEP_HISTORY_STATUS = {"EXCELLENT": "good", "VERY_GOOD": "good", "GOOD": "good", "MODERATE": "warn",
                         "FAIR": "warn", "POOR": "act", "VERY_POOR": "act"}
@@ -610,7 +653,7 @@ def today_state(model: Model, cfg: dict, now: datetime) -> Today:
         readiness = Metric(None, None, "none")
     else:
         readiness = Metric(r.score, None, READINESS_STATUS.get((r.level or "").upper(), "neutral"),
-                           note=(r.level or "").title())
+                           note=(r.level or "").title(), zones=READINESS_ZONES)
 
     opens = recovered = None
     # Before the day's first reading, yesterday's last recovery time is still
@@ -641,7 +684,8 @@ def today_state(model: Model, cfg: dict, now: datetime) -> Today:
     else:
         in_band = rc["hrv_low"] <= hrv_now <= rc["hrv_high"]
         hrv = Metric(hrv_now, (rc["hrv_low"], rc["hrv_high"]), "good" if in_band else "warn", hrv_prev,
-                     "" if in_band else ("below your range" if hrv_now < rc["hrv_low"] else "above your range"))
+                     "" if in_band else ("below your range" if hrv_now < rc["hrv_low"] else "above your range"),
+                     range_zones(rc["hrv_low"], rc["hrv_high"]))
 
     fb = ((r.sleep_history_fb if r else None) or "").upper()
     if r is None:
@@ -660,10 +704,12 @@ def today_state(model: Model, cfg: dict, now: datetime) -> Today:
     else:   # one-off excursions are not flagged - the spec's rule is two weeks
         acwr = Metric(mean7, (lc["acwr_low"], lc["acwr_high"]), "neutral",
                       note="above the band" if mean7 > lc["acwr_high"] else "below the band")
+    acwr.zones = range_zones(lc["acwr_low"], lc["acwr_high"])
     late, mb = bedtime_late(model, cfg, today)
     bedtime = Metric(mb, cfg["sleep"]["bedtime_target"],
                      "none" if mb is None else ("warn" if late else "good"),
-                     prev=mean_bedtime(model, today - timedelta(days=7)))
+                     prev=mean_bedtime(model, today - timedelta(days=7)),
+                     zones=cap_zones((S.bedtime_target_minutes(cfg) - 720) % 1440, "warn"))
     return Today(r, readiness, recovery, opens, recovered, hrv, sleep_history, acwr, bedtime)
 
 
@@ -673,6 +719,7 @@ class Check:
     state: str                  # ok | fail | nodata
     detail: str
     opens: datetime | None = None
+    progress: float | None = 1.0   # 0-1, how close to passing; None when there's no data
 
 
 @dataclass
@@ -680,6 +727,12 @@ class HardSession:
     state: str                  # open | closed | nodata
     checks: list[Check]
     opens: datetime | None
+
+
+def _elapsed(start: datetime, end: datetime, now: datetime) -> float:
+    """Share of a waiting window that has passed, 0-1."""
+    total = (end - start).total_seconds()
+    return min(max((now - start).total_seconds() / total, 0.0), 1.0) if total > 0 else 1.0
 
 
 def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
@@ -692,9 +745,10 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
     ts = ts or today_state(model, cfg, now)
     r = ts.reading
     if r is None or r.level is None:
-        checks.append(Check("Readiness", "nodata", "no readiness reading yet today"))
+        checks.append(Check("Readiness", "nodata", "no readiness reading yet today", progress=None))
     elif r.level.upper() == "POOR":
-        checks.append(Check("Readiness", "fail", "readiness POOR", tomorrow))
+        checks.append(Check("Readiness", "fail", "readiness POOR", tomorrow,
+                            min((r.score or 0) / READINESS_ZONES[0][1], 0.95)))
     else:
         checks.append(Check("Readiness", "ok", f"{r.level.title()} {r.score:.0f} \u2014 only POOR blocks"))
 
@@ -705,7 +759,7 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
     need_level = hc.get("red_night_ok_readiness", "")
     ready = READINESS_RANK.get(((r.level if r else None) or "").upper(), -1)
     if s1 is None or s2 is None:
-        checks.append(Check("Two solid nights", "nodata", "sleep missing for a night"))
+        checks.append(Check("Two solid nights", "nodata", "sleep missing for a night", progress=None))
     elif s1 and s2:
         checks.append(Check("Two solid nights", "ok", "last two nights solid"))
     elif reds == 0:
@@ -718,13 +772,15 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
         # be read as contradicting "last night ... solid" right below it
         bad = n1 if not s1 else n2
         sc = cfg["sleep"]
-        why = [f"{bad.hours:.2f} h < {sc['solid_hours']:.2f} h"] if bad.hours < sc["solid_hours"] else []
+        why = ([f"{shown(bad.hours, sc['solid_hours'], 1)} h, needs {sc['solid_hours']:g}"]
+               if bad.hours < sc["solid_hours"] else [])
         if bad.score is not None and bad.score < sc["solid_score"]:
-            why.append(f"score {bad.score:.0f} < {sc['solid_score']}")
+            why.append(f"score {shown(bad.score, sc['solid_score'])}, needs {sc['solid_score']}")
         night = "last night" if not s1 else f"{bad.day - timedelta(days=1):%a}→{bad.day:%a} night"
         need = 2 if not s1 else 1
-        checks.append(Check("Two solid nights", "fail", f"{night} not solid ({', '.join(why)})",
-                            datetime.combine(today + timedelta(days=need), time(7, 0))))
+        checks.append(Check("Two solid nights", "fail", f"{night} not solid: {'; '.join(why)}",
+                            datetime.combine(today + timedelta(days=need), time(7, 0)),
+                            0.5 if need == 1 or l2 != "act" else 0.08))
 
     # time since the last sub-T within cap / over-cap, race or test
     history = model.in_range(today - timedelta(days=10), today + timedelta(days=1))
@@ -744,7 +800,7 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
         checks.append(Check(f"{hc['hours_after_subt']} h since sub-T",
                             "fail" if opens > now else "ok",
                             f"last sub-T {last.act.day:%a %d %b} {last.act.end:%H:%M}{no_hr}",
-                            opens if opens > now else None))
+                            opens if opens > now else None, _elapsed(last.act.end, opens, now)))
     else:
         checks.append(Check(f"{hc['hours_after_subt']} h since sub-T", "ok",
                             "no sub-T within the cap recently"
@@ -756,18 +812,20 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
             last.kind, "over-cap session")
         checks.append(Check(f"{hc['hours_after_overcap_race_test']} h since over-cap/race/test",
                             "fail" if opens > now else "ok",
-                            f"{what} {last.act.day:%a %d %b} {last.act.end:%H:%M}", opens if opens > now else None))
+                            f"{what} {last.act.day:%a %d %b} {last.act.end:%H:%M}", opens if opens > now else None,
+                            _elapsed(last.act.end, opens, now)))
     else:
         checks.append(Check(f"{hc['hours_after_overcap_race_test']} h since over-cap/race/test",
                             "ok", "none recently"))
 
     rec = ts.recovery
     if rec.value is None:
-        checks.append(Check("Recovery time", "nodata", "no recovery time yet"))
+        checks.append(Check("Recovery time", "nodata", "no recovery time yet", progress=None))
     else:
         detail = f"{shown(rec.value, hc['max_recovery_hours'])} h left (max {hc['max_recovery_hours']} h) · read {rec.note}"
         checks.append(Check("Recovery time", "fail" if ts.recovery_opens else "ok", detail,
-                            ts.recovery_opens))
+                            ts.recovery_opens,
+                            min(hc["max_recovery_hours"] / rec.value, 0.95) if ts.recovery_opens else 1.0))
 
     fails = [c for c in checks if c.state == "fail"]
     if fails:
@@ -851,6 +909,14 @@ class Alert:
     what: str
     action: str
     key: str = ""       # the verdict it explains (see verdicts())
+    title: str = ""     # what repeats when the same problem occurs on several days ...
+    detail: str = ""    # ... and what differs; both empty for an alert that stands alone
+
+
+def _split(what: str) -> tuple[str, str]:
+    """'Off pace Tue — reps 3:40' -> ('Off pace', 'Tue — reps 3:40')."""
+    m = re.match(r"(.+?) (\w{2,4} — .+)", what)
+    return (m[1], m[2]) if m else ("", "")
 
 
 def week_alerts(week: Week, cfg: dict) -> list[Alert]:
@@ -910,6 +976,9 @@ def week_alerts(week: Week, cfg: dict) -> list[Alert]:
         out.append(Alert(week.long_run.status, f"Long run avg HR {shown(week.long_run.act.avg_hr, cfg['long_run']['hr_cap_bpm'])}"
                                  f" > {cfg['long_run']['hr_cap_bpm']}",
                          S.action(cfg, "long_run"), "long_run"))
+    for a in out:
+        if a.key in ("over_cap", "near_cap", "pace", "easy", "discipline"):      # one per session
+            a.title, a.detail = _split(a.what)
     out += target_alerts(week, cfg)
     return out
 
@@ -957,8 +1026,34 @@ def carryover_alerts(last_week: Week, cfg: dict, label: str) -> list[Alert]:
     """Last week's missed targets, labelled, for the start of the new week.
     Session and day alerts are not carried over: they were about last week's
     days and would duplicate today's own."""
-    return [Alert(a.level, f"{label}: {a.what}", a.action, "last_week")
+    return [Alert(a.level, f"{label}: {a.what}", a.action, "last_week", label, a.what)
             for a in target_alerts(last_week, cfg)]
+
+
+@dataclass
+class AlertGroup:
+    """One problem, with every time it occurred. A problem that repeats on six
+    days is one thing to change, not six things to read."""
+    level: str
+    key: str
+    title: str
+    items: list[Alert]
+
+    @property
+    def action(self) -> str:
+        """The one action, when all items share it; otherwise each item shows its own."""
+        actions = {a.action for a in self.items}
+        return self.items[0].action if len(actions) == 1 else ""
+
+
+def group_alerts(rows: list[Alert]) -> list[AlertGroup]:
+    """Same level, same problem -> one group; act now before drifting, otherwise
+    in the order the alerts came."""
+    groups: dict[tuple[str, str, str], AlertGroup] = {}
+    for a in rows:
+        k = (a.level, a.key, a.title or a.what)
+        groups.setdefault(k, AlertGroup(a.level, a.key, a.title or a.what, [])).items.append(a)
+    return sorted(groups.values(), key=lambda g: g.level != "act")
 
 
 def day_alerts(ts: Today, model: Model, cfg: dict, now: datetime) -> list[Alert]:
