@@ -5,7 +5,7 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 features, **patch** = fixes. The running version is shown in the dashboard header.
 How to release: [docs/releasing.md](docs/releasing.md).
 
-## [1.3.0] - unreleased
+## [1.3.0] - 2026-12-25
 
 ### Added
 - **Optional hosted copy** behind a login, refreshed while the Mac is off: scheduled

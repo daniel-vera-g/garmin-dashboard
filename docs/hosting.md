@@ -33,41 +33,42 @@ leaves `<user>.github.io` open. The deployment artifact would also be downloadab
 
 1. **Cloudflare Pages project.** Cloudflare dashboard → Workers & Pages → Create →
    Pages → *Direct upload*, name it (e.g. `training-dashboard`). Upload any file once
-   to create it.
+   to create it. If the name is taken on `pages.dev`, Cloudflare adds a suffix to the
+   address (e.g. `training-dashboard-x1y.pages.dev`); the project name stays the same.
+   Below, `<host>` is that address.
 2. **Cloudflare API token.** My Profile → API Tokens → Create token → template
    *Edit Cloudflare Workers* or a custom token with **Account → Cloudflare Pages → Edit**.
    Note your **Account ID** (Workers & Pages overview).
 3. **GitHub login (Cloudflare Access).** The only way in is your GitHub account.
-   - Cloudflare Zero Trust → Settings: note your **team name** (`<team>.cloudflareaccess.com`).
+   - Cloudflare Zero Trust: choose the **Free** plan (50 seats, $0). Settings shows your
+     **team domain** (`<team>.cloudflareaccess.com`); Cloudflare may assign a random one.
    - GitHub → Settings → Developer settings → OAuth Apps → **New OAuth app**:
      homepage `https://<team>.cloudflareaccess.com`, callback
      `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback`. Copy the Client ID,
      generate a client secret.
    - Zero Trust → Integrations → Identity providers → **Add → GitHub**: paste the
-     Client ID (App ID) and secret, save, authorize, **Test**.
-   - Pages project → Settings → **Enable access policy**. Then Zero Trust → Access →
-     Applications → that application:
-     - *Public hostname*: **remove the `*`** from the subdomain, so the production
-       `<project>.pages.dev` is covered;
-     - back in the Pages project → Settings: select **Enable access policy again** -
-       this recreates the `*` policy, so every per-deployment address
-       (`<hash>.<project>.pages.dev`) is behind the login as well. Both applications
-       need the GitHub-only login and your email (next two points);
-     - *Login methods*: **GitHub only** (switch off One-time PIN), and turn on
-       *Instant Auth* to skip the chooser;
-     - *Policy*: Allow, Include → **Emails** → the primary email of your GitHub account.
-   - Test in a private window, both `https://<project>.pages.dev` and a deployment
-     address from Workers & Pages → the project → Deployments: each must land on
-     GitHub's login, not the dashboard.
-   (Cloudflare docs: Pages → Known issues → "Enable Access on your `*.pages.dev`
-   domain"; Zero Trust → Identity providers → GitHub.)
+     Client ID (App ID) and secret, save, **Test**.
+   - Pages project → Settings → General → *Preview access* → **Restrict previews**. This
+     creates an Access application for `*.<host>` (the per-deployment addresses) with
+     an Allow policy for your Cloudflare account email. It does **not** cover `<host>`
+     itself. Open it in Zero Trust → Access controls → Applications and edit:
+     - *Destinations*: **add a public hostname** with an empty subdomain and domain
+       `<host>`, so the production address is covered too (keep the `*` row);
+     - *Login methods*: **GitHub only** (remove One-time PIN), *Apply instant
+       authentication* on;
+     - *Policy*: Allow, Include → **Emails** → the primary email of your GitHub account
+       (change it if it differs from the Cloudflare account email). Save.
+   - Test in a private window, both `https://<host>` and any `https://abc.<host>`:
+     each must land on GitHub's login, not the dashboard
+     (`curl -sI https://<host>` returns a 302 to `<team>.cloudflareaccess.com`).
+   (Cloudflare docs: Pages → Preview deployments → access; Zero Trust → Identity providers → GitHub.)
 4. **GitHub secrets and variables** (repo → Settings → Secrets and variables → Actions):
    - secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`;
    - variables `CF_PAGES_PROJECT` (the project name), `TZ` (your timezone, e.g.
      `Europe/Berlin` - "today", weeks and clock times use it) and `HOSTED_ENABLED` = `true`;
    - then on the Mac: `./run.sh hosted-secrets` (config, Garmin tokens, and a random
      `CACHE_KEY` the first time).
-5. **First run:** `gh workflow run hosted.yml`, then open `https://<project>.pages.dev`.
+5. **First run:** `gh workflow run hosted.yml`, then open `https://<host>`.
 
 ## Day to day
 
