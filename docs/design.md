@@ -8,10 +8,8 @@ targets, dates) are never part of a decision here - they live in the config.
 
 | Decision | By | Why |
 |---|---|---|
-| Local only — data never leaves the machine; the server binds to loopback and refuses anything else | Owner | Health data is sensitive |
-| Manual refresh at first; later a Sync button + auto-sync after 6 h | Owner | Simplest option first |
-| Background service at login (launchd), localhost-only | Owner | "Very small process, autostart" |
-| No personal information in git; every personal value is configuration in the gitignored `private/config.toml` | Owner | The repo is public |
+| Until v1.3: local only, a loopback server with a Sync button, started at login. Replaced by the hosted pages in v2.0.0 (below) | Owner | Health data is sensitive; later, access from any device mattered more |
+| No personal information in git; every personal value is configuration, kept outside this repo | Owner | The repo is public |
 | Develop v4 in a worktree; live dashboard stays on v1 until merge | Default | Avoid breaking the daily dashboard |
 | Delete the old v1 cache at merge | Default (stated, no objection) | Contained banned metrics; v1 can re-sync |
 
@@ -64,7 +62,6 @@ targets, dates) are never part of a decision here - they live in the config.
 | Pre-season weeks have no number | All read "W1" |
 | New alerts: HRV out of range, Garmin sleep history moderate/poor, solid nights or gym out of reach | Every amber/red cell needs an explanation. **Action lines are placeholders** — asked the coach |
 | Sleep/HRV/activity dates are "covered" once fetched after the re-pull window; load final once fetched 2+ days after the day | Gap repair without re-fetching everything |
-| Login agent restarts itself when `serve.py` changes (`DASHBOARD_RESTART_ON_CHANGE=1`) | Old code stayed in memory for days |
 
 ## Review fixes and the Coach popup
 
@@ -72,11 +69,9 @@ targets, dates) are never part of a decision here - they live in the config.
 |---|---|---|
 | Band tolerance only for single-figure bands; ranges judged as written | Default (review #2) | A green number outside its band broke the "coloured number is judged" rule |
 | Activity list re-pulled whole once a day, recent window otherwise | Default (review #4) | Garmin edits to older activities must arrive; still 1 call |
-| Restart-on-change switched by env var, not flag | Default (review #1) | A flag crash-loops older versions after rollback |
-| In-app **Coach** popup: generated prompt, paste answer, preview, apply | Owner request | Re-prompting the coach is routine and the plan isn't in Garmin |
-| Popup only takes weekly run km / threshold / recovery and FTP; races, phases, caps, rules stay manual | Default | They change rarely and need judgement |
+| In-app **Coach** popup with a generated prompt (until v1.3 also: paste the answer, preview, apply) | Owner request | Re-prompting the coach is routine and the plan isn't in Garmin |
 | Popup opens itself once a day while this or next week lacks a target; FTP alone doesn't open it | Default | Nudge without nagging |
-| Coach answers merged as text with `# coach <date>` and a backup per change | Default | Keep the file readable and reversible |
+| Coach answers merged as text with `# coach <date>` | Default | Keep the file readable |
 
 ## Coach verdicts, tolerances, releases
 
@@ -108,11 +103,31 @@ targets, dates) are never part of a decision here - they live in the config.
 | Decision | By | Why |
 |---|---|---|
 | Hosted copy on Cloudflare Pages behind Cloudflare Access, not GitHub Pages | Owner request, design by default | Reachable with the Mac off, behind a login; GitHub Pages on a public repo is public |
-| Hosted pages are built with `--hosted` (no Coach data, no Sync), a build flag, not a config key | Default | The Coach data is the most personal part; a config key would also switch the local page |
 | Garmin cache between runs encrypted in the Actions cache | Default | ~9 calls per run instead of ~250; caches are readable by PR workflows |
 | Off by default (`HOSTED_ENABLED`) | Default | The public repo must not try to deploy for others |
 | Access app covers `<host>` and `*.<host>` in one application, GitHub as the only login, one allowed email | Owner request ("just GitHub login") | Per-deployment addresses must not bypass the login; Cloudflare's *Restrict previews* covers only `*.<host>` |
-| Config and Garmin tokens live in GitHub secrets (GitHub can decrypt them) | Owner, after asking how decryption works | Needed for refreshes with the Mac off; trade-off documented in hosting.md |
-| `/` redirects to `/dashboard` via `_redirects` (v1.3.1) instead of renaming the page | Default | The build's page names and nav stay the same for local and hosted |
-| Plan updates reach the hosted copy only via `./run.sh hosted-secrets` (for now) | Open, [#3](https://github.com/daniel-vera-g/garmin-dashboard/issues/3) | Better design deferred to its own session |
+| Garmin tokens (and until v2.0.0 the config) live in GitHub secrets (GitHub can decrypt them) | Owner, after asking how decryption works | Needed for refreshes with the Mac off; trade-off documented in hosting.md |
+| `/` redirects to `/dashboard` via `_redirects` (v1.3.1) instead of renaming the page | Default | The build's page names and nav stay the same |
 
+## Online only, plan in its own repo (v2.0.0)
+
+| Decision | By | Why |
+|---|---|---|
+| The local dashboard is gone: no server, Sync button, login service or paste-back | Owner | Only the hosted page is used; one copy can't drift from another |
+| The config and plan live in a small private GitHub repo, the single source of truth | Owner chose a private repo over a calendar | The coach can write there from any device; versioned; no new provider. Secrets can't be read back, so they can't be edited in place |
+| The whole config moved, not just the plan | Default | With one reader there is nothing to split; one file fewer to keep in sync |
+| The coach adds one file per update; nobody rewrites `config.toml` for a plan change | Default | A model rewriting a long file can drop entries unnoticed. Adding files can't conflict, and deleting one undoes it |
+| Updates are replayed on every run and never merged back | Default | No state to keep, no write access for the job |
+| Updates apply without a preview step; rejected values are shown on the page | Default | Checks are strict, ranges are limited, undo is one deletion |
+| The prompt names missing targets but repeats no plan values | Default | The coach reads them in the repo, so the page holds nothing extra |
+| The job stays in the public repo and reads the plan with a read-only deploy key | Default | No personal access token to renew. Cost: an update waits for the next run (up to 3 h) |
+
+**Considered for the plan's home and not used:**
+
+- *Garmin calendar:* holds single sessions, about a week ahead; no caps, tolerances or
+  verdicts, and time-based sessions have no distance.
+- *A form on the hosted page (Pages Function + storage):* needs server code, a database
+  and more tokens, can't run `coach.py`, and still means pasting.
+- *A calendar feed:* works from a phone, but it isn't a place for a config.
+- *Reading the coach chat through an API:* only exists for Claude Enterprise organisations.
+- *A scheduled model call as the coach:* a different conversation without the history.

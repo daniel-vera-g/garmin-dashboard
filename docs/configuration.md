@@ -1,20 +1,18 @@
 # Configuration
 
-Everything personal is in one file, `private/config.toml` (gitignored). Start from the
-template:
+Everything personal is in one file, `config.toml` in your private plan repo
+([coach-updates.md](coach-updates.md)). `config.example.toml` is the template for it.
+Coach updates in the same repo are applied on top. The result is written to
+`private/config.toml` (gitignored, generated), which is what the code reads.
 
-```bash
-mkdir -p private && cp config.example.toml private/config.toml
-```
-
-`DASHBOARD_CONFIG=/path/to/file.toml` points the dashboard elsewhere. A missing key
-falls back to the default in `settings.DEFAULTS` (the same values as the template), and
-a missing file runs the whole dashboard on defaults. Every value in the template is a
-neutral placeholder, not a recommendation.
+`DASHBOARD_CONFIG=/path/to/file.toml` points the build elsewhere. A missing key falls back
+to the default in `settings.DEFAULTS` (the same values as the template), and a missing file
+runs the whole dashboard on defaults. Every value in the template is a neutral
+placeholder, not a recommendation.
 
 | Section | What it controls |
 |---|---|
-| `[app]` | `host`, `port` of the local server; `auto_sync_hours` (0 = never); `carryover_days` (how long last week's missed targets stay in the alerts) |
+| `[app]` | `carryover_days`: how long last week's missed targets stay in the alerts |
 | `[sync]` | Garmin token folder; how many days of history are kept and re-pulled |
 | `[coach]` | `ahead_weeks`: how far ahead the Coach popup looks for missing targets |
 | `[health]` | Thresholds on the Health page: resting-HR rise, sleep shortfall, bed/wake consistency |
@@ -37,9 +35,5 @@ neutral placeholder, not a recommendation.
 | `[[session]]` | the coach's word on one session by `date` (optional `name`): `kind` = speed / subt / race / test to reclassify, `accept = true` to accept its verdict, `pace = "m:ss-m:ss"` (speed reps judged on pace), `note`. A reclassified or accepted hard session still starts the 48 h rest window |
 
 Everything the coach decides - weekly targets, session verdicts, races, caps, tolerances,
-sleep and HRV targets, alert texts, the FTP - can be updated from the dashboard's
-**Coach** popup, which edits this file as text (comments survive), keeps a backup in
-`private/backups/` and archives the answer in `private/notes/coach/`.
-
-Changes show up on the next sync, or at once with `./run.sh build`. A change to
-`[app] host`/`port` needs `./run.sh install`.
+sleep and HRV targets, alert texts, the FTP - can be changed by a coach update. The rest is
+edited in the plan repo's `config.toml`. Either way the page follows at its next refresh.

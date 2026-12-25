@@ -11,7 +11,6 @@ closed. Close it from the commit or PR (`Fixes #N`) and note it in `CHANGELOG.md
 
 | Area | Issue |
 |---|---|
-| Hosted | #3 Keep the hosted copy's training plan current after Coach updates (open problem) |
 | UI | #4 Rework UI and information layout for an at-a-glance overview |
 | Feature | #5 Execution rate: planned vs done workouts |
 | Data quality | #6 Detect quality sessions run with manual laps |
