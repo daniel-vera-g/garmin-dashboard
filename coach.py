@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
-"""The coach loop: what the dashboard needs from the coach, and how the answer
-gets back in.
+"""The coach loop: what the dashboard needs from the coach, and how the coach's
+updates get in.
 
 Garmin can't tell the dashboard the plan or the coach's judgement: weekly
 targets, threshold bands, caps and tolerances, the FTP from a test, races, and
-whether a session that looks wrong was in fact a planned change. This module
-writes one prompt that asks for all of it - showing the dashboard's current
-values and its reading of recent sessions - and merges the answer into the
-gitignored private/config.toml.
+whether a session that looks wrong was in fact a planned change. All of that
+lives in a private "plan repo" (docs/coach-updates.md):
 
-The answer is parsed strictly: one TOML block, only known tables and keys,
-values type- and range-checked. Anything else is reported back, never guessed.
-The coach's free text around the block is kept as notes. The config is edited
-as text, so comments and layout survive; a backup is written before each change
-and the full answer is archived in private/notes/coach/.
+    config.toml              the base: settings and season plan
+    updates/2030-01-31.toml  one small file per coach update, only what changed
 
-    coach.py prompt            print the prompt
-    coach.py preview < answer  what would change (JSON)
-    coach.py apply   < answer  change the config (JSON)
+The scheduled job replays the updates onto the base, oldest first, and builds the
+pages from the result. Updates only ever add files, so writers can't conflict, and
+deleting a file undoes it.
+
+An update is parsed strictly: one TOML block, only known tables and keys, values
+type- and range-checked. Anything else is reported on the dashboard, never
+guessed. The config is edited as text, so comments and layout survive.
+
+    coach.py replay <plan-dir>   write private/config.toml + private/plan-report.json
 """
 from __future__ import annotations
 
 import json
 import re
-import shutil
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -34,10 +34,9 @@ from typing import Any
 import settings as S
 
 ROOT = Path(__file__).parent
-BACKUPS = S.PRIVATE / "backups"
-ARCHIVE = S.PRIVATE / "notes" / "coach"
+REPORT = S.PRIVATE / "plan-report.json"            # what the last replay took over, for the pages
 AHEAD_WEEKS = S.DEFAULTS["coach"]["ahead_weeks"]    # the current week plus this many
-MAX_ANSWER = 64 * 1024
+MAX_UPDATE = 64 * 1024
 RECENT_DAYS = 14                                    # sessions shown to the coach
 
 WEEK_KEYS = {"n", "run_km", "threshold", "recovery"}
@@ -46,26 +45,6 @@ RACE_KEYS = {"date", "name", "short", "priority", "sport"}
 # Settings the coach decides. App, sync and display settings are not the coach's.
 COACH_SECTIONS = ("threshold", "easy", "long_run", "runs", "bike", "sleep", "readiness", "load",
                   "pace_at_hr", "hard_session", "speed", "alerts")
-# Shown to the coach with their current values, to confirm or correct.
-PROMPT_KEYS = [
-    ("threshold", "cap_long_bpm"), ("threshold", "cap_short_bpm"), ("threshold", "long_rep_m"),
-    ("threshold", "cap_tolerance_long_bpm"), ("threshold", "cap_tolerance_short_bpm"),
-    ("easy", "hr_cap_bpm"), ("easy", "share_green"), ("easy", "max_share_above"),
-    ("long_run", "hr_cap_bpm"),
-    ("runs", "run_days_target"), ("runs", "run_days_min"),
-    ("runs", "run_km_tolerance"), ("runs", "run_km_amber_under"), ("runs", "run_km_amber_over"),
-    ("runs", "threshold_tolerance"), ("runs", "threshold_amber_under"), ("runs", "threshold_amber_over"),
-    ("speed", "pace_tolerance_s"),
-    ("bike", "max_hours"), ("bike", "easy_hr_cap_bpm"), ("bike", "max_km"), ("bike", "ftp_w"),
-    ("bike", "min_run_share"),
-    ("sleep", "bedtime_target"), ("sleep", "solid_score"), ("sleep", "solid_hours"),
-    ("sleep", "solid_nights_target"), ("sleep", "amber_score"), ("sleep", "amber_hours"),
-    ("sleep", "ok_nights_target"),
-    ("readiness", "hrv_low"), ("readiness", "hrv_high"),
-    ("load", "acwr_low"), ("load", "acwr_high"),
-    ("hard_session", "hours_after_subt"), ("hard_session", "hours_after_overcap_race_test"),
-    ("hard_session", "max_recovery_hours"), ("hard_session", "red_night_ok_readiness"),
-]
 FRACTION_KEYS = ("tolerance", "_under", "_over", "share_green", "share_above", "min_run_share", "threshold_pct")
 
 
@@ -121,22 +100,10 @@ def needs(season: S.Season, cfg: dict, today: date, ahead: int = AHEAD_WEEKS) ->
 # --------------------------------------------------------------------------
 # the prompt
 # --------------------------------------------------------------------------
-def _fmt_band(b: tuple[float, float] | None) -> str:
-    if b is None:
-        return "MISSING"
-    return f"{b[0]:g}" if b[0] == b[1] else f"{b[0]:g}–{b[1]:g}"
-
-
-def _fmt_value(v: Any) -> str:
-    if v is None:
-        return "MISSING"
-    return f"{v:g}" if isinstance(v, float) else str(v)
-
-
 def recent_sessions(model: Any, cfg: dict, season: S.Season, today: date) -> list[str]:
     """The dashboard's reading of every session of the last two weeks, one line
     each, so the coach can confirm it or say what was planned - and sees that no
-    session is missing."""
+    session is missing. Caps are left out (see prompt())."""
     import metrics as M                     # heavy import only when there is a model
     lines = []
     start = today - timedelta(days=RECENT_DAYS)
@@ -150,12 +117,11 @@ def recent_sessions(model: Any, cfg: dict, season: S.Season, today: date) -> lis
             if spd:
                 bits.append("rep paces " + "·".join(M._mmss(r.pace) for r in spd))
             if sub:
-                caps = "/".join(str(c) for c in sorted({r.cap for r in sub}))
-                bits.append("reps " + "·".join(f"{r.avg_hr:.0f}" for r in sub if r.avg_hr) + f" vs cap {caps}")
+                bits.append("rep HR " + "·".join(f"{r.avg_hr:.0f}" for r in sub if r.avg_hr))
             elif s.act.avg_hr:
                 bits.append(f"avg HR {s.act.avg_hr:.0f}")
             if s.kind == "easy" and s.hr_above:
-                bits.append(f"{s.hr_above[0] / s.hr_above[1]:.0%} of the time above {cfg['easy']['hr_cap_bpm']}")
+                bits.append(f"{s.hr_above[0] / s.hr_above[1]:.0%} of the time above the easy cap")
             bits += s.flags                                   # rides: which discipline rule
             verdict = {"act": "RED", "warn": "AMBER", "good": "OK", "none": "NO HR"}.get(s.status, "")
             if s.accepted:
@@ -168,82 +134,48 @@ def recent_sessions(model: Any, cfg: dict, season: S.Season, today: date) -> lis
     return lines
 
 
-def prompt(season: S.Season, cfg: dict, today: date, model: Any = None) -> str:
+def prompt(season: S.Season, cfg: dict, today: date, model: Any = None, repo: str = "") -> str:
+    """The message for the coach. Targets, caps and tolerances are not in it: the coach
+    reads those in the plan repo, so the page that holds this prompt adds nothing
+    personal that isn't on the page already."""
     nd = needs(season, cfg, today, cfg["coach"]["ahead_weeks"])
+    where = f"the private GitHub repo {repo}" if repo else "my private plan repo on GitHub"
+    intro = (f"The plan lives in {where}: config.toml holds the base values, updates/ your later "
+             "changes, applied in date order. Read README.md there first (format and rules), then "
+             "config.toml and updates/.")
     if not season.week1_start or not nd.weeks:
-        return ("I need the season plan for my training dashboard. Give me, as one ```toml block: "
-                "[season] week1_start (the Monday of Wk1); every race as [[race]] (date, name, short, "
-                "priority A/B/C, sport); and per week a [[week]] entry with n, run_km and "
-                "threshold = [low, high]. After the block, list FLAGS, MISSING and NOTES.")
-    rows = "\n".join(f"Wk{w.n} · Mon {w.start.day} {w.start:%b} · run km {_fmt_value(w.run_km)}"
-                     f" · threshold km {_fmt_band(w.threshold)}" for w in nd.weeks)
-    first, last = nd.weeks[0].n, nd.weeks[-1].n
+        return (f"I need the season plan for my training dashboard. {intro}\n\n"
+                "There is no season yet. Add it to config.toml: [season] week1_start (the Monday of "
+                "Wk1); every race as [[race]]; the phases as [[phase]]; and per week a [[week]] entry "
+                "with n, run_km and threshold = [low, high]. Where the plan doesn't decide a value, "
+                "leave it out and tell me. Don't invent one.")
+    missing = [f"- Wk{w.n} (Mon {w.start.day} {w.start:%b}): {' and '.join(w.missing)}" for w in nd.weeks if w.missing]
+    if nd.ftp_missing:
+        missing.append("- bike.ftp_w (my own test result only, never Garmin's estimate)")
     sessions = recent_sessions(model, cfg, season, today) if model is not None else []
-    sess_txt = "\n".join(sessions) if sessions else "(none)"
-    rules = "\n".join(f"{sec}.{key} = {_fmt_value(cfg[sec].get(key))}" for sec, key in PROMPT_KEYS)
-    races = "\n".join(f"{r.date:%Y-%m-%d} · {r.name} · priority {r.priority} · {r.sport}"
-                      for r in season.races if r.date >= today) or "(none)"
     return f"""Update for my training dashboard. Today is {today:%a %d %b %Y}, Wk{nd.current}.
 Week numbering: Wk1 = the week starting Monday {season.week1_start:%d %b %Y}.
 
-The dashboard only knows what you tell it. Give me ALL the information below - confirm what is right, correct what is wrong, fill in what is MISSING. Where the plan doesn't decide a value, write MISSING. Don't invent one.
+{intro}
 
-A. WEEKLY TARGETS, Wk{first}–Wk{last} (and any later week that changed)
-{rows}
-Threshold km = sub-threshold rep distance only, at or under my HR cap. Give it as [low, high], as [n, n] for a single planned figure, or [0, 0] for a week without sub-T.
+A. WEEKLY TARGETS, Wk{nd.weeks[0].n}-Wk{nd.weeks[-1].n}
+Check run_km and threshold of each week against what we agreed. Missing:
+{chr(10).join(missing) or "- nothing"}
 
-B. RECENT SESSIONS - every session of the last two weeks, with the dashboard's verdict
-{sess_txt}
-If a session was a planned change (e.g. a fast session instead of sub-T), or its verdict is fine as it is, say so with a [[session]] entry: date, kind = "speed" / "subt" / "race" / "test" to reclassify it, accept = true to accept the verdict, pace = "m:ss-m:ss" for the planned rep pace band of a speed session (its reps are then judged on pace), plus a short note. Leave out sessions that are read correctly.
+B. RECENT SESSIONS - the last two weeks, with the dashboard's verdict
+{chr(10).join(sessions) or "(none)"}
+If a session was a planned change, or its verdict is fine as it is, add a [[session]] entry. Leave out sessions that are read correctly.
 
-C. RULES, CAPS AND TOLERANCES - current values (use exactly these key names)
-{rules}
-Correct any that are wrong. How the bands work: a rep up to cap + cap_tolerance_*_bpm is amber and still counts as threshold km, above it red. Weekly targets: within ± *_tolerance green, down to -*_amber_under / up to +*_amber_over amber, beyond red (fractions, 0.1 = 10 %; amber 0 = not set). easy: time above the cap from share_green amber, from max_share_above red. sleep: solid = solid_score + solid_hours; amber night = amber_score + amber_hours; solid_nights_target solid nights = green, ok_nights_target solid-or-amber nights = amber. hard_session.red_night_ok_readiness: one red night before quality is fine at this readiness or better ("" = never). bike.ftp_w is my own test result only, never Garmin's estimate. Anything the keys can't express: describe it under NOTES.
+C. RULES, CAPS, TOLERANCES, RACES
+Correct anything in the repo that is out of date.
 
-D. RACES still ahead
-{races}
-Add, move or correct races as [[race]] entries (date, name, short, priority A/B/C, sport run/bike).
+Save only what changes as ONE new file: updates/{today:%Y-%m-%d}.toml (add -2, -3 ... if that name is taken). Don't edit or delete other files. Where the plan doesn't decide a value, leave it out and tell me here. Don't invent one. If you can't write to the repo, give me the file's content and I'll add it.
 
-E. EVERYTHING ELSE
-Anything relevant for my training or this dashboard that I didn't ask for: plan changes, new rules, things to watch. Put what fits a key above into the block; write the rest as NOTES.
-
-Answer with exactly ONE ```toml block containing only what changes or fills a gap:
-
-[[week]]
-n = {first}
-run_km = 60
-threshold = [12, 16]
-
-[[session]]
-date = {today:%Y-%m-%d}
-kind = "speed"
-accept = true
-note = "planned change: fast session"
-
-[threshold]
-cap_tolerance_long_bpm = 2
-cap_tolerance_short_bpm = 0
-
-[runs]
-run_km_tolerance = 0.05
-run_km_amber_under = 0.15
-run_km_amber_over = 0.10
-
-[bike]
-ftp_w = 250
-
-[[race]]
-date = {today:%Y-%m-%d}
-name = "Race name"
-short = "Short"
-priority = "B"
-sport = "run"
-
-After the block, list FLAGS (uncertain or inferred values), MISSING, and NOTES (everything else relevant)."""
+Then tell me here in the chat: what you changed, what is uncertain or missing, and anything the keys can't express."""
 
 
 # --------------------------------------------------------------------------
-# reading the answer
+# reading an update
 # --------------------------------------------------------------------------
 @dataclass
 class Update:
@@ -251,12 +183,7 @@ class Update:
     settings: dict[tuple[str, str], Any] = field(default_factory=dict)
     sessions: list[dict[str, Any]] = field(default_factory=list)
     races: list[dict[str, Any]] = field(default_factory=list)
-    notes: str = ""                      # the coach's text around the block
     warnings: list[str] = field(default_factory=list)
-
-    @property
-    def ftp_w(self) -> int | None:       # kept for callers that only care about the FTP
-        return self.settings.get(("bike", "ftp_w"))
 
     @property
     def empty(self) -> bool:
@@ -296,7 +223,7 @@ def _setting(sec: str, key: str, v: Any) -> tuple[Any, str | None]:
             return None, f"sleep.bedtime_target {v!r} is not HH:MM"
         return v, None
     if isinstance(default, bool) or not isinstance(default, (int, float)):
-        return None, f"{sec}.{key} can't be set from an answer"
+        return None, f"{sec}.{key} can't be set by an update"
     hi = 1.0 if any(k in key for k in FRACTION_KEYS) and not key.endswith("_bpm") and not key.endswith("_s") else 10000
     n = _number(v, 0, hi)
     if n is None:
@@ -305,30 +232,29 @@ def _setting(sec: str, key: str, v: Any) -> tuple[Any, str | None]:
 
 
 def parse(text: str) -> Update:
-    """The coach's answer -> validated changes. Raises ValueError when there is
-    nothing usable in it."""
-    if len(text) > MAX_ANSWER:
-        raise ValueError("answer is too long")
+    """One update (plain TOML, or text with one ```toml block) -> validated changes.
+    Raises ValueError when there is nothing usable in it."""
+    if len(text) > MAX_UPDATE:
+        raise ValueError("the update is too long")
     blocks = list(re.finditer(r"```(?:toml)?[ \t]*\n(.*?)```", text, re.S))
     if len(blocks) > 1:
-        raise ValueError("found more than one ``` block - paste one answer at a time")
+        raise ValueError("found more than one ``` block - one per file")
     body = blocks[0].group(1) if blocks else text
     try:
         raw = tomllib.loads(body)
     except tomllib.TOMLDecodeError as exc:
-        raise ValueError(f"the TOML block doesn't parse: {exc}") from None
+        raise ValueError(f"the TOML doesn't parse: {exc}") from None
 
     up = Update()
-    if blocks:
-        up.notes = (text[:blocks[0].start()] + "\n" + text[blocks[0].end():]).strip()
     known = {"week", "session", "race", *COACH_SECTIONS}
     for key in sorted(set(raw) - known):
         up.warnings.append(f"ignored '{key}': not something the coach sets")
     for key in ("week", "session", "race"):
-        if key in raw and not isinstance(raw[key], list):
+        if key in raw and not (isinstance(raw[key], list) and all(isinstance(x, dict) for x in raw[key])):
             up.warnings.append(f"ignored '{key}': write it as [[{key}]] entries")
+            del raw[key]
 
-    for w in raw.get("week", []) if isinstance(raw.get("week"), list) else []:
+    for w in raw.get("week", []):
         n = w.get("n")
         if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 104:
             up.warnings.append(f"ignored a [[week]] without a valid n ({n!r})")
@@ -359,7 +285,7 @@ def parse(text: str) -> Update:
                 up.warnings.append(f"Wk{n} appears twice; the later entry wins")
             up.weeks.setdefault(n, {}).update(row)
 
-    for o in raw.get("session", []) if isinstance(raw.get("session"), list) else []:
+    for o in raw.get("session", []):
         d = _date(o.get("date"))
         if d is None:
             up.warnings.append(f"ignored a [[session]] without a valid date ({o.get('date')!r})")
@@ -394,7 +320,7 @@ def parse(text: str) -> Update:
         else:
             up.warnings.append(f"session {d}: needs kind and/or accept to change anything")
 
-    for r in raw.get("race", []) if isinstance(raw.get("race"), list) else []:
+    for r in raw.get("race", []):
         d = _date(r.get("date"))
         if d is None or not isinstance(r.get("name"), str) or not r["name"].strip():
             up.warnings.append(f"ignored a [[race]] without a valid date and name ({r.get('date')!r})")
@@ -429,14 +355,14 @@ def parse(text: str) -> Update:
                 up.settings[(sec, key)] = val
 
     if up.empty:
-        raise ValueError("no usable values found - the answer needs a ```toml block with [[week]], "
-                         "[[session]], [[race]] entries or settings such as [bike] ftp_w"
+        raise ValueError("no usable values found - an update needs [[week]], [[session]], [[race]] "
+                         "entries or settings such as [bike] ftp_w"
                          + (f" ({'; '.join(up.warnings)})" if up.warnings else ""))
     return up
 
 
 # --------------------------------------------------------------------------
-# writing it back (as text)
+# merging updates into the config (as text)
 # --------------------------------------------------------------------------
 def _toml_value(v: Any) -> str:
     if isinstance(v, bool):
@@ -555,18 +481,12 @@ def merge_setting(text: str, sec: str, key: str, value: Any, stamp: str) -> tupl
     return text, [f"{label}: {old} → {_toml_value(value)}{unit}"]
 
 
-def merge_athlete(text: str, ftp_w: int, stamp: str) -> tuple[str, list[str]]:
-    return merge_setting(text, "bike", "ftp_w", ftp_w, stamp)
-
-
-def plan(up: Update, config: Path, stamp: str) -> tuple[dict[Path, str], list[str]]:
-    """New file contents and the list of changes, without writing anything."""
-    if not config.exists():
-        raise ValueError(f"{config.name} doesn't exist yet - copy config.example.toml to private/config.toml first")
-    old = text = config.read_text()
+def merge(text: str, up: Update, stamp: str) -> tuple[str, list[str]]:
+    """The config text with one update merged in, and the list of changes."""
     changes: list[str] = []
     if up.weeks:
-        text, ch = merge_season(text, up.weeks, S.load_season(config).week1_start, stamp)
+        w1 = _date(tomllib.loads(text).get("season", {}).get("week1_start"))
+        text, ch = merge_season(text, up.weeks, w1, stamp)
         changes += ch
     for o in up.sessions:
         text, ch = merge_array(text, "session", (o["date"], o.get("name", "")), o, stamp)
@@ -577,55 +497,80 @@ def plan(up: Update, config: Path, stamp: str) -> tuple[dict[Path, str], list[st
     for (sec, key), v in up.settings.items():
         text, ch = merge_setting(text, sec, key, v, stamp)
         changes += ch
-    tomllib.loads(text)                          # never write a file that doesn't parse
-    return ({config: text} if text != old else {}), changes
+    tomllib.loads(text)                          # never hand on a config that doesn't parse
+    return text, changes
 
 
-def apply(up: Update, config: Path, now: datetime | None = None,
-          backups: Path = BACKUPS, archive: Path | None = ARCHIVE, answer: str = "") -> list[str]:
-    now = now or datetime.now()
-    files, changes = plan(up, config, f"{now:%d %b %Y}")
-    for p, text in files.items():
-        if p.exists():
-            backups.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(p, backups / f"{p.stem}-{now:%Y%m%d-%H%M%S}{p.suffix}")
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(text)
-        tmp.replace(p)
-    if archive is not None and answer:
-        # the full answer, notes included, for the record
-        archive.mkdir(parents=True, exist_ok=True)
-        (archive / f"{now:%Y-%m-%d-%H%M%S}.md").write_text(
-            f"# Coach answer, {now:%d %b %Y %H:%M}\n\n## Applied\n\n"
-            + ("".join(f"- {c}\n" for c in changes) or "- nothing changed\n")
-            + ("\n## Not taken over\n\n" + "".join(f"- {w}\n" for w in up.warnings) if up.warnings else "")
-            + f"\n## Full answer\n\n{answer.strip()}\n")
-    return changes
+# --------------------------------------------------------------------------
+# the plan repo: base config + updates
+# --------------------------------------------------------------------------
+def update_date(p: Path) -> date | None:
+    """2030-01-31.toml, 2030-01-31-2.toml ... -> the date; None for any other name."""
+    m = re.match(r"(\d{4}-\d{2}-\d{2})(?!\d)", p.stem)
+    return _date(m.group(1)) if m else None
+
+
+def replay(plan: Path, today: date) -> tuple[str, dict[str, Any]]:
+    """config.toml with every file in updates/ merged in, oldest first, and a report
+    for the pages. A bad update is skipped and reported; it never stops the build.
+    Raises ValueError when the base config itself can't be used."""
+    try:
+        text = (plan / "config.toml").read_text()
+        tomllib.loads(text)
+    except OSError:
+        raise ValueError("config.toml is missing in the plan repo") from None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"config.toml in the plan repo doesn't parse: {exc}") from None
+
+    folder = plan / "updates"
+    files = [p for p in folder.iterdir() if p.is_file() and p.suffix in (".toml", ".md")
+             and p.stem.lower() != "readme"] if folder.is_dir() else []
+    misnamed, dated = [], []
+    for p in files:
+        d = update_date(p)
+        if d is None:
+            misnamed.append(f"{p.name}: the name must start with the date, like {today:%Y-%m-%d}.toml")
+        elif d > today + timedelta(days=1):      # it would override every later update
+            misnamed.append(f"{p.name}: the date is in the future")
+        else:
+            dated.append((d, [int(x) for x in re.findall(r"\d+", p.stem)], p))   # -10 after -2
+
+    last: dict[str, Any] | None = None
+    for d, _, p in sorted(dated, key=lambda x: (x[1], x[2].name)):
+        last = {"file": p.name, "date": d.isoformat(), "changes": 0, "problems": []}
+        try:
+            up = parse(p.read_text())
+            text, changes = merge(text, up, f"{d:%d %b %Y}")
+            last.update(changes=len(changes), problems=up.warnings)
+        except (ValueError, UnicodeDecodeError) as exc:      # TOMLDecodeError is a ValueError
+            last["problems"] = [str(exc)]
+    # Only the newest update's problems count: a corrected update replaces the report
+    # of the one before it. Files that can't be put in order stay listed until fixed.
+    stamps = [datetime.strptime(s, "%d %b %Y").date()
+              for s in re.findall(r"# coach (\d{1,2} [A-Z][a-z]{2} \d{4})", text)]
+    as_of = max(stamps + ([date.fromisoformat(last["date"])] if last else []), default=None)
+    return text, {"as_of": as_of.isoformat() if as_of else None, "updates": len(dated),
+                  "last": last, "misnamed": sorted(misnamed)}
 
 
 # --------------------------------------------------------------------------
 def main(argv: list[str]) -> int:
-    mode = argv[1] if len(argv) > 1 else "prompt"
-    config = S.config_path()
-    if mode == "prompt":
-        from pathlib import Path as _P
-        from model import load_model
-        model = load_model(_P(__file__).parent / "data" / "cache")
-        print(prompt(S.load_season(config), S.load_athlete(config), date.today(), model))
-        return 0
-    if mode not in ("preview", "apply"):
+    if len(argv) != 3 or argv[1] != "replay":
         print(__doc__)
         return 2
-    text = sys.stdin.read()
+    # What is printed here ends up in a public job log: counts only, no plan content.
     try:
-        up = parse(text)
-        if mode == "preview":
-            _, changes = plan(up, config, f"{datetime.now():%d %b %Y}")
-        else:
-            changes = apply(up, config, answer=text)
-        print(json.dumps({"ok": True, "changes": changes, "warnings": up.warnings, "notes": up.notes}))
+        text, report = replay(Path(argv[2]), date.today())
     except ValueError as exc:
-        print(json.dumps({"ok": False, "error": str(exc), "changes": [], "warnings": [], "notes": ""}))
+        print("plan failed: config.toml in the plan repo is missing or doesn't parse")
+        print(f"  {exc}", file=sys.stderr)       # the detail; the job discards stderr
+        return 1
+    S.PRIVATE.mkdir(exist_ok=True)
+    (S.PRIVATE / "config.toml").write_text(
+        "# GENERATED by coach.py replay from the plan repo - edit it there, not here.\n" + text)
+    REPORT.write_text(json.dumps(report))
+    problems = len(report["misnamed"]) + len((report["last"] or {}).get("problems", []))
+    print(f"plan ok: {report['updates']} updates" + (f", {problems} problems (shown on the page)" if problems else ""))
     return 0
 
 

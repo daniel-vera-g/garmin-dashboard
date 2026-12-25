@@ -52,7 +52,7 @@ def main() -> int:
 
     print(f"\nLogged in as: {name}")
     print(f"Tokens saved to: {TOKENSTORE}")
-    print("\nDone. You can now run ./run.sh to sync and build the dashboard.")
+    print("\nDone.")
     return 0
 
 

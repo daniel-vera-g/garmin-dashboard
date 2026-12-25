@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
 import statistics
 from datetime import date, datetime, time, timedelta
 from html import escape
@@ -388,7 +389,7 @@ def session_detail(s: M.Session, cfg: dict) -> tuple[str, str]:
             bits.append('<span class="dim">No weather data.</span>')
     for note in s.notes:
         bits.append(f'<span class="dim">{escape(note)}.</span>')
-    if s.coach or s.accepted:           # the note is empty on the hosted copy
+    if s.coach or s.accepted:           # build() leaves the note out of the pages
         text = " ".join(t for t in (f"{escape(s.coach)}." if s.coach else "",
                                     "Verdict accepted." if s.accepted else "") if t)
         bits.insert(0, f'<b>Coach:</b> {text}')
@@ -503,13 +504,13 @@ def trends(m: Model, cfg: dict, season: S.Season, now: datetime, summ: list[M.We
 </div>"""
 
 
-def home(m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
+def home(m: Model, cfg: dict, season: S.Season, now: datetime, extra_alerts: list[M.Alert] | None = None) -> str:
     # computed once and shared: the week summaries feed the cards, alerts and trends
     summ = last_weeks(m, cfg, season, now)
     w, previous = summ[-1], summ[-2]
     ts = M.today_state(m, cfg, now)
     hs = M.hard_session(m, cfg, season, now, ts)
-    alert_rows = M.alerts(w, m, cfg, now, ts)
+    alert_rows = (extra_alerts or []) + M.alerts(w, m, cfg, now, ts)
     if now.date().weekday() < cfg["app"]["carryover_days"]:
         # last week's missed targets stay visible for the first days of the new week
         alert_rows += M.carryover_alerts(previous, cfg, f"Last week ({week_label(season, previous.start)})")
@@ -717,7 +718,7 @@ nav a.on{background:var(--ink);color:var(--plane);border-color:var(--ink)}
 .btn{font:inherit;font-size:12px;font-weight:600;color:var(--ink);background:var(--surface);border:1px solid var(--line);
  border-radius:7px;padding:5px 11px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .btn:disabled{opacity:.6}
-.spin{width:10px;height:10px;border:2px solid var(--axis);border-top-color:var(--ink);border-radius:50%;animation:sp .7s linear infinite}
+
 @keyframes sp{to{transform:rotate(360deg)}}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
 .pill-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
@@ -801,7 +802,7 @@ nav a.on{background:var(--ink);color:var(--plane);border-color:var(--ink)}
 .al-v:hover{color:var(--ink)}
 .alerts li.seen{opacity:.45}.alerts li.seen .al-v{background:var(--good);border-color:var(--good);color:#fff}
 .al-seen{color:var(--muted);font-weight:500}
-.cnotes{white-space:pre-wrap;font-size:12px;background:var(--plane);border:1px solid var(--line);border-radius:8px;padding:8px;max-height:220px;overflow:auto}
+
 .sess{border-top:1px solid var(--line)}
 .sess:first-of-type{border-top:0}
 .sess summary{display:grid;grid-template-columns:36px minmax(0,1fr) auto 14px;gap:8px;align-items:center;
@@ -898,11 +899,7 @@ JS = """
   var dlg=document.getElementById('coachdlg'),btn=document.getElementById('coachbtn');
   if(!dlg||!btn)return;
   var data=JSON.parse(document.getElementById('coachdata').textContent);
-  var served=location.protocol==='http:'||location.protocol==='https:';
-  var ans=document.getElementById('coachans'),out=document.getElementById('coachout'),
-      chk=document.getElementById('coachchk'),app=document.getElementById('coachapply');
   document.getElementById('coachprompt').value=data.prompt;
-  if(!served)document.getElementById('coachpaste').hidden=true;
   function open(){ if(typeof dlg.showModal==='function')dlg.showModal(); else dlg.setAttribute('open',''); }
   btn.addEventListener('click',open);
   document.getElementById('coachclose').addEventListener('click',function(){dlg.close();});
@@ -914,33 +911,6 @@ JS = """
     function done(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy prompt';},1500);}
     if(navigator.clipboard){navigator.clipboard.writeText(t.value).then(done,function(){t.select();document.execCommand('copy');done();});}
     else{t.select();document.execCommand('copy');done();}
-  });
-  function esc(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML;}
-  function show(r,applied){
-    var h='';
-    if(!r.ok)h+='<p class="t-act">'+esc(r.error||'failed')+'</p>';
-    else if(!r.changes.length)h+='<p>Nothing to change: the dashboard already has these values.</p>';
-    else h+='<p>'+(applied?'Saved:':'This will change:')+'</p><ul>'+r.changes.map(function(c){return '<li>'+esc(c)+'</li>';}).join('')+'</ul>';
-    if(r.warnings&&r.warnings.length)h+='<p class="t-warn">Not taken over:</p><ul>'+r.warnings.map(function(c){return '<li>'+esc(c)+'</li>';}).join('')+'</ul>';
-    if(r.notes)h+='<p>Notes from the coach'+(applied?' (saved to private/notes/coach/)':'')+':</p><pre class="cnotes">'+esc(r.notes)+'</pre>';
-    out.innerHTML=h;
-  }
-  function post(mode){
-    return fetch('/api/coach/'+mode,{method:'POST',headers:{'X-Sync':'1','Content-Type':'application/json'},
-      body:JSON.stringify({text:ans.value})}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();});
-  }
-  ans.addEventListener('input',function(){app.disabled=true;});
-  chk.addEventListener('click',function(){
-    chk.disabled=true;out.innerHTML='<p>Checking\u2026</p>';
-    post('preview').then(function(r){show(r,false);app.disabled=!(r.ok&&r.changes.length);})
-      .catch(function(e){out.innerHTML='<p class="t-act">Could not reach serve.py ('+esc(String(e.message))+')</p>';})
-      .then(function(){chk.disabled=false;});
-  });
-  app.addEventListener('click',function(){
-    app.disabled=true;chk.disabled=true;out.innerHTML='<p>Saving and rebuilding\u2026</p>';
-    post('apply').then(function(r){show(r,true);if(r.ok&&r.changes.length){setTimeout(function(){location.reload();},1800);}})
-      .catch(function(e){out.innerHTML='<p class="t-act">Could not reach serve.py ('+esc(String(e.message))+')</p>';})
-      .then(function(){chk.disabled=false;});
   });
 })();
 document.querySelectorAll('.scrollx.end').forEach(function(e){e.scrollLeft=e.scrollWidth;});  // newest data in view
@@ -977,42 +947,53 @@ document.querySelectorAll('.scrollx.end').forEach(function(e){e.scrollLeft=e.scr
   try{ if(localStorage.getItem('alertsOpen')==='1') d.open=true; }catch(e){}
   function save(){ try{ localStorage.setItem('alertsOpen', d.open?'1':'0'); }catch(e){} }
   d.addEventListener('toggle',save);
-  window.addEventListener('pagehide',save);   // the page reloads itself after every sync
-})();
-(function(){
-  if(location.protocol!=='http:'&&location.protocol!=='https:')return;
-  if(document.body.getAttribute('data-hosted')==='1')return;     // hosted copy: synced by the scheduled job
-  var AUTO=parseFloat(document.body.getAttribute('data-auto-sync')||'0');
-  var btn=document.getElementById('syncbtn'),at=document.getElementById('syncedat');
-  btn.hidden=false;
-  function busy(on){btn.disabled=on;btn.innerHTML=on?'<span class="spin"></span>Syncing\\u2026':'Sync';}
-  function fail(m){busy(false);at.className='t-act';at.textContent='Sync failed: '+m;}
-  function poll(){fetch('/api/status').then(function(r){return r.json();}).then(function(s){
-    if(s.running){setTimeout(poll,1500);return;} if(s.error){fail(s.error);return;} location.reload();
-  }).catch(function(){fail('lost contact with serve.py');});}
-  function sync(){busy(true);fetch('/api/sync',{method:'POST',headers:{'X-Sync':'1'}})
-    .then(function(r){if(!r.ok)throw new Error(r.status);setTimeout(poll,1500);})
-    .catch(function(){fail('could not reach serve.py');});}
-  btn.addEventListener('click',sync);
-  fetch('/api/status').then(function(r){return r.json();}).then(function(s){
-    if(s.running){busy(true);setTimeout(poll,1500);}
-    else if(AUTO>0&&s.age_seconds!==null&&s.age_seconds>AUTO*3600){sync();}
-  }).catch(function(){});
+  window.addEventListener('pagehide',save);
 })();
 """
 
 
-def coach_dialog(nd: coach.Needs, prompt_text: str) -> tuple[str, str]:
-    """The Coach button and its popup: the prompt to send, and a box for the answer."""
+def fmt_day(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d.day} {d:%b}"
+
+
+def plan_problems(report: dict | None) -> tuple[str, list[str]]:
+    """What the last plan update didn't deliver: (which update, the reasons)."""
+    last = (report or {}).get("last") or {}
+    return (f"Coach update {fmt_day(last['date'])}" if last else "Plan repo",
+            last.get("problems", []) + (report or {}).get("misnamed", []))
+
+
+def plan_alerts(report: dict | None) -> list[M.Alert]:
+    who, problems = plan_problems(report)
+    if not problems:
+        return []
+    more = f" (+{len(problems) - 1} more, see Coach)" if len(problems) > 1 else ""
+    return [M.Alert("warn", f"{who} not fully taken over: {problems[0]}{more}",
+                    "Ask the coach to save a corrected update", "plan")]
+
+
+def coach_dialog(nd: coach.Needs, prompt_text: str, report: dict | None) -> tuple[str, str]:
+    """The Coach button and its popup: what's missing, how the last update went, and
+    the prompt to send. The coach saves the answer to the plan repo itself."""
     n = nd.open_items
     badge = f' <span class="badge" title="{n} values missing">{n}</span>' if n else ""
-    button = f'<button id="coachbtn" class="btn" title="Update the plan from your coach">Coach{badge}</button>'
+    button = f'<button id="coachbtn" class="btn" title="Update the plan with your coach">Coach{badge}</button>'
     rows = "".join(
         f'<li class="{"miss" if w.missing else ""}">Wk{w.n} · {w.start:%d %b}: '
         + (f"missing {' and '.join(w.missing)}" if w.missing else "complete") + "</li>"
         for w in nd.weeks)
     if nd.ftp_missing:
         rows += '<li class="miss">Bike FTP: missing</li>'
+    last = (report or {}).get("last")
+    status = ""
+    if last:
+        n_ch = last["changes"]
+        status = f'<p>Last update: {fmt_day(last["date"])}, {n_ch} value{"" if n_ch == 1 else "s"} changed.</p>'
+    problems = plan_problems(report)[1]
+    if problems:
+        status += ('<p class="t-warn">Not taken over:</p><ul>'
+                   + "".join(f"<li>{escape(p)}</li>" for p in problems) + "</ul>")
     signature = ";".join(f"{w.n}:{','.join(w.missing)}" for w in nd.weeks) + (";ftp" if nd.ftp_missing else "")
     data = json.dumps({"prompt": prompt_text, "urgent": nd.urgent, "today": nd.today.isoformat(),
                        "signature": signature}).replace("</", "<\\/")
@@ -1021,33 +1002,28 @@ def coach_dialog(nd: coach.Needs, prompt_text: str) -> tuple[str, str]:
 <h2>Coach update</h2>
 <p>Garmin can't tell the dashboard your plan. These targets come from your coach:</p>
 <ul class="needs">{rows}</ul>
-<h3>1 · Send this to your coach</h3>
-<textarea id="coachprompt" rows="9" readonly></textarea>
+{status}
+<h3>Send this to your coach</h3>
+<textarea id="coachprompt" rows="12" readonly></textarea>
 <div class="row"><button class="btn" id="coachcopy">Copy prompt</button></div>
-<div id="coachpaste">
-<h3>2 · Paste the coach's answer</h3>
-<p>Paste the whole reply. The TOML block updates weekly targets, session verdicts, caps, tolerances, races and the FTP; the coach's notes around it are shown and saved with the update.</p>
-<textarea id="coachans" rows="8" placeholder="Paste the reply here"></textarea>
-<div class="row"><button class="btn" id="coachchk">Check</button><button class="btn" id="coachapply" disabled>Apply</button></div>
-<div id="coachout"></div>
-</div>
+<p>The coach saves the update to the plan repo. It shows here after the next refresh (every 3 hours).</p>
 </dialog><script type="application/json" id="coachdata">{data}</script>"""
     return button, dialog
 
 
-def shell(title: str, active: str, header: str, updated: str, body: str, auto_sync: float,
-          coach_ui: tuple[str, str] = ("", ""), hosted: bool = False) -> str:
+def shell(title: str, active: str, header: str, updated: str, body: str,
+          coach_ui: tuple[str, str] = ("", "")) -> str:
     nav = "".join(f'<a href="{href}" class="{"on" if key == active else ""}">{name}</a>'
                   for key, name, href in NAV)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">{'<meta name="robots" content="noindex,nofollow">' if hosted else ""}
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
 <title>{escape(title)}</title><style>{CSS}</style></head>
-<body data-auto-sync="{auto_sync:g}" data-hosted="{1 if hosted else 0}"><div class="wrap">
+<body><div class="wrap">
 <header class="top"><div class="hl">{header}</div><nav>{nav}</nav>
 <div class="syncbox"><span class="dim ver" title="Dashboard version - see CHANGELOG.md">v{version()}</span>
-<span id="syncedat" class="dim">updated {updated}</span>
-{coach_ui[0]}{"" if hosted else '<button id="syncbtn" class="btn" hidden>Sync</button>'}</div></header>
+<span class="dim">updated {updated}</span>
+{coach_ui[0]}</div></header>
 {body}
 </div>{coach_ui[1]}<div id="tip"></div><script>{JS}</script></body></html>
 """
@@ -1067,32 +1043,29 @@ def header_line(season: S.Season, now: datetime) -> str:
     return " · ".join(parts)
 
 
-def build(cache: Path, out: Path, config: Path | None = None,
-          now: datetime | None = None, hosted: bool = False) -> list[Path]:
-    """hosted=True renders the copy for the hosted site: no Sync button, no Coach
-    popup and none of its data (prompt, caps, coach notes) in the page - those only
-    work against the local server anyway - and a noindex tag."""
+def build(cache: Path, out: Path, config: Path | None = None, now: datetime | None = None,
+          report: dict | None = None, repo: str = "") -> list[Path]:
+    """report: what coach.replay() took over from the plan repo; repo: its name, for
+    the prompt."""
     now = now or datetime.now()
     cfg = S.load_athlete(config)
     season = S.load_season(config)
-    if hosted:          # coach notes on sessions stay local; the verdicts still apply
-        season.sessions = [dataclasses.replace(o, note="") for o in season.sessions]
+    # the coach's notes on sessions stay in the plan repo; the verdicts still apply
+    season.sessions = [dataclasses.replace(o, note="") for o in season.sessions]
     m = load_model(cache)
-    auto = float(cfg["app"]["auto_sync_hours"])
     if m.synced_at:
         updated = f"{m.synced_at:%H:%M}" if m.synced_at.date() == now.date() else f"{m.synced_at:%d %b %H:%M}"
     else:
         updated = "never"
+    if (report or {}).get("as_of"):
+        updated += f" · plan {fmt_day(report['as_of'])}"
     head = header_line(season, now)
-    cu = ("", "") if hosted else coach_dialog(coach.needs(season, cfg, now.date(), cfg["coach"]["ahead_weeks"]),
-                                              coach.prompt(season, cfg, now.date(), m))
-    if hosted:
-        auto = 0.0
-        updated += " · hosted copy"
+    cu = coach_dialog(coach.needs(season, cfg, now.date(), cfg["coach"]["ahead_weeks"]),
+                      coach.prompt(season, cfg, now.date(), m, repo), report)
     pages = {
-        "dashboard.html": shell("Training", "home", head, updated, home(m, cfg, season, now), auto, cu, hosted),
-        "season.html": shell("Season", "season", head, updated, season_page(m, cfg, season, now), auto, cu, hosted),
-        "health.html": shell("Health", "health", head, updated, health_page(m, cfg, now), auto, cu, hosted),
+        "dashboard.html": shell("Training", "home", head, updated, home(m, cfg, season, now, plan_alerts(report)), cu),
+        "season.html": shell("Season", "season", head, updated, season_page(m, cfg, season, now), cu),
+        "health.html": shell("Health", "health", head, updated, health_page(m, cfg, now), cu),
     }
     out.mkdir(parents=True, exist_ok=True)
     written = []
@@ -1105,11 +1078,13 @@ def build(cache: Path, out: Path, config: Path | None = None,
 def main() -> int:
     ap = argparse.ArgumentParser(description="Render the dashboard pages.")
     ap.add_argument("--cache", type=Path, default=ROOT / "data" / "cache")
-    ap.add_argument("--out", type=Path, default=ROOT)
-    ap.add_argument("--hosted", action="store_true",
-                    help="render the hosted copy: no Sync, no Coach popup or its data, noindex")
+    ap.add_argument("--out", type=Path, default=ROOT / "data" / "preview")
     args = ap.parse_args()
-    for p in build(args.cache, args.out, hosted=args.hosted):
+    try:
+        report = json.loads(coach.REPORT.read_text())
+    except (OSError, ValueError):
+        report = None
+    for p in build(args.cache, args.out, report=report, repo=os.environ.get("PLAN_REPO", "")):
         print(f"Built {p.name:16s} {p.stat().st_size / 1024:5.0f} KB")
     return 0
 
