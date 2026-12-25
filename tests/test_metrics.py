@@ -262,7 +262,7 @@ class HardSession(unittest.TestCase):
         now = datetime.combine(today, time(18))
         self.assertEqual(M.hard_session(m, cfg(), season(), now).state, "closed")
         wk = M.week_summary(MON, m, cfg(), season(), now)
-        self.assertTrue(any(a.what == "Readiness POOR" for a in M.alerts(wk, m, cfg(), now)))
+        self.assertTrue(any(a.what == "Readiness is poor" for a in M.alerts(wk, m, cfg(), now)))
 
     def test_missing_readiness_is_no_data_not_open(self):
         today = MON + timedelta(days=3)
@@ -322,7 +322,7 @@ class Alerts(unittest.TestCase):
         self.assertGreaterEqual(len(out), 4)
         for a in out:
             self.assertTrue(a.action, a.what)
-        self.assertTrue(any("Cap breached" in a.what and "+48 h" in a.action for a in out))
+        self.assertTrue(any("over the heart-rate cap" in a.what and "+48 h" in a.action for a in out))
 
 
 class Review16Oct(unittest.TestCase):

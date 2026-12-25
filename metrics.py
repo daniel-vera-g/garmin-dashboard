@@ -711,6 +711,7 @@ class Check:
     detail: str
     opens: datetime | None = None
     progress: float | None = 1.0   # 0-1, how close to passing; None when there's no data
+    brief: str = ""                # the detail in a few words, for the page
 
 
 @dataclass
@@ -736,12 +737,13 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
     ts = ts or today_state(model, cfg, now)
     r = ts.reading
     if r is None or r.level is None:
-        checks.append(Check("Readiness", "nodata", "no readiness reading yet today", progress=None))
+        checks.append(Check("Readiness", "nodata", "no readiness reading yet today", progress=None, brief="no reading yet"))
     elif r.level.upper() == "POOR":
         checks.append(Check("Readiness", "fail", "readiness POOR", tomorrow,
-                            min((r.score or 0) / READINESS_ZONES[0][1], 0.95)))
+                            min((r.score or 0) / READINESS_ZONES[0][1], 0.95), f"{r.score or 0:.0f}, poor"))
     else:
-        checks.append(Check("Readiness", "ok", f"{r.level.title()} {r.score:.0f} \u2014 only POOR blocks"))
+        checks.append(Check("Readiness", "ok", f"{r.level.title()} {r.score:.0f} \u2014 only POOR blocks",
+                            brief=f"{r.score:.0f}, {r.level.lower()}"))
 
     n1, n2 = model.nights.get(today), model.nights.get(today - timedelta(days=1))
     s1, s2 = is_solid(n1, cfg), is_solid(n2, cfg)
@@ -750,14 +752,15 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
     need_level = hc.get("red_night_ok_readiness", "")
     ready = READINESS_RANK.get(((r.level if r else None) or "").upper(), -1)
     if s1 is None or s2 is None:
-        checks.append(Check("Two solid nights", "nodata", "sleep missing for a night", progress=None))
+        checks.append(Check("Two solid nights", "nodata", "sleep missing for a night", progress=None, brief="a night is missing"))
     elif s1 and s2:
-        checks.append(Check("Two solid nights", "ok", "last two nights solid"))
+        checks.append(Check("Two solid nights", "ok", "last two nights solid", brief="both solid"))
     elif reds == 0:
-        checks.append(Check("Two solid nights", "ok", "both nights at least amber"))
+        checks.append(Check("Two solid nights", "ok", "both nights at least amber", brief="both good enough"))
     elif reds == 1 and need_level and ready >= READINESS_RANK.get(need_level.upper(), 99):
         checks.append(Check("Two solid nights", "ok",
-                            f"one red night, readiness {r.level.title()} (≥ {need_level.title()} allows it)"))
+                            f"one red night, readiness {r.level.title()} (≥ {need_level.title()} allows it)",
+                            brief="one bad night, but readiness is high enough"))
     else:
         # name the night by its evening and say what missed, so "not solid" can't
         # be read as contradicting "last night ... solid" right below it
@@ -771,7 +774,8 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
         need = 2 if not s1 else 1
         checks.append(Check("Two solid nights", "fail", f"{night} not solid: {'; '.join(why)}",
                             datetime.combine(today + timedelta(days=need), time(7, 0)),
-                            0.5 if need == 1 or l2 != "act" else 0.08))
+                            0.5 if need == 1 or l2 != "act" else 0.08,
+                            why[0] if len(why) == 1 else " and ".join(x.split(", needs")[0] for x in why)))
 
     # time since the last sub-T within cap / over-cap, race or test
     history = model.in_range(today - timedelta(days=10), today + timedelta(days=1))
@@ -791,11 +795,12 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
         checks.append(Check(f"{hc['hours_after_subt']} h since sub-T",
                             "fail" if opens > now else "ok",
                             f"last sub-T {last.act.day:%a %d %b} {last.act.end:%H:%M}{no_hr}",
-                            opens if opens > now else None, _elapsed(last.act.end, opens, now)))
+                            opens if opens > now else None, _elapsed(last.act.end, opens, now),
+                            f"until {opens:%a %H:%M}" if opens > now else "clear"))
     else:
         checks.append(Check(f"{hc['hours_after_subt']} h since sub-T", "ok",
                             "no sub-T within the cap recently"
-                            if any(s.kind == "subt" for s in heavy) else "no recent sub-T"))
+                            if any(s.kind == "subt" for s in heavy) else "no recent sub-T", brief="clear"))
     if heavy:
         last = max(heavy, key=lambda s: s.act.end)
         opens = last.act.end + timedelta(hours=hc["hours_after_overcap_race_test"])
@@ -804,19 +809,22 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
         checks.append(Check(f"{hc['hours_after_overcap_race_test']} h since over-cap/race/test",
                             "fail" if opens > now else "ok",
                             f"{what} {last.act.day:%a %d %b} {last.act.end:%H:%M}", opens if opens > now else None,
-                            _elapsed(last.act.end, opens, now)))
+                            _elapsed(last.act.end, opens, now),
+                            f"until {opens:%a %H:%M}" if opens > now else "clear"))
     else:
         checks.append(Check(f"{hc['hours_after_overcap_race_test']} h since over-cap/race/test",
-                            "ok", "none recently"))
+                            "ok", "none recently", brief="clear"))
 
     rec = ts.recovery
     if rec.value is None:
-        checks.append(Check("Recovery time", "nodata", "no recovery time yet", progress=None))
+        checks.append(Check("Recovery time", "nodata", "no recovery time yet", progress=None, brief="no reading yet"))
     else:
         detail = f"{shown(rec.value, hc['max_recovery_hours'])} h left (max {hc['max_recovery_hours']} h) · read {rec.note}"
         checks.append(Check("Recovery time", "fail" if ts.recovery_opens else "ok", detail,
                             ts.recovery_opens,
-                            min(hc["max_recovery_hours"] / rec.value, 0.95) if ts.recovery_opens else 1.0))
+                            min(hc["max_recovery_hours"] / rec.value, 0.95) if ts.recovery_opens else 1.0,
+                            f"{shown(rec.value, hc['max_recovery_hours'])} h left"
+                            + (f", max {hc['max_recovery_hours']}" if ts.recovery_opens else "")))
 
     fails = [c for c in checks if c.state == "fail"]
     if fails:
@@ -918,7 +926,7 @@ def week_alerts(week: Week, cfg: dict) -> list[Alert]:
             red = [r for r in s.reps if r.within is False]
             near = [r for r in s.reps if r.near]
             caps = sorted({r.cap for r in red})
-            what = (f"Cap breached {s.act.day:%a} — rep{'s' if len(red) > 1 else ''} "
+            what = (f"Reps over the heart-rate cap {s.act.day:%a} — rep{'s' if len(red) > 1 else ''} "
                     + "·".join(f"{r.avg_hr:.0f}" for r in red) + f" vs cap {'/'.join(map(str, caps))}")
             if near:
                 what += " (" + "·".join(f"{r.avg_hr:.0f}" for r in near) + " inside the tolerance)"
@@ -937,7 +945,7 @@ def week_alerts(week: Week, cfg: dict) -> list[Alert]:
                              S.action(cfg, "pace"), "pace"))
     for s in week.easy_drift:
         share = s.hr_above[0] / s.hr_above[1] if s.hr_above else None
-        out.append(Alert("warn", f"Easy run drifting {s.act.day:%a} — "
+        out.append(Alert("warn", f"Easy run slightly too hard {s.act.day:%a} — "
                                  + (f"{shown(share, cfg['easy']['share_green'], pct=True)} above {cfg['easy']['hr_cap_bpm']}"
                                     if share is not None else "HR near the cap"),
                          S.action(cfg, "easy_drift"), "easy"))
@@ -946,7 +954,7 @@ def week_alerts(week: Week, cfg: dict) -> list[Alert]:
         if s.hr_above:
             share = s.hr_above[0] / s.hr_above[1]
             bits.append(f"{shown(share, cfg['easy']['max_share_above'], pct=True)} above {cfg['easy']['hr_cap_bpm']}")
-        out.append(Alert("act", f"Easy-run HR leak {s.act.day:%a} — {', '.join(bits)}",
+        out.append(Alert("act", f"Easy run too hard {s.act.day:%a} — {', '.join(bits)}",
                          S.action(cfg, "easy"), "easy"))
     if week.run_share.status == "act":
         out.append(Alert("act", f"Bike is displacing running — run share "
@@ -1052,20 +1060,20 @@ def day_alerts(ts: Today, model: Model, cfg: dict, now: datetime) -> list[Alert]
     out: list[Alert] = []
     level = (ts.reading.level or "").upper() if ts.reading else ""
     if level == "POOR":
-        out.append(Alert("act", "Readiness POOR", S.action(cfg, "readiness_poor"), "readiness"))
+        out.append(Alert("act", "Readiness is poor", S.action(cfg, "readiness_poor"), "readiness"))
     elif level == "LOW":
-        out.append(Alert("warn", "Readiness LOW", S.action(cfg, "readiness_low"), "readiness"))
+        out.append(Alert("warn", "Readiness is low", S.action(cfg, "readiness_low"), "readiness"))
     if ts.recovery.status == "warn" and ts.recovery_opens:
         out.append(Alert("warn", f"Recovery {shown(ts.recovery.value, cfg['hard_session']['max_recovery_hours'])} h left — under "
                                  f"{cfg['hard_session']['max_recovery_hours']} h at {ts.recovery_opens:%a %H:%M}",
                          S.action(cfg, "recovery"), "recovery"))
     if ts.hrv.status == "warn":
         lo, hi = ts.hrv.target
-        out.append(Alert("warn", f"HRV 7-day {shown(ts.hrv.value, lo if ts.hrv.value < lo else hi)} "
+        out.append(Alert("warn", f"HRV {shown(ts.hrv.value, lo if ts.hrv.value < lo else hi)} "
                                  f"{ts.hrv.note} ({lo}–{hi})",
                          S.action(cfg, "hrv_low" if ts.hrv.value < lo else "hrv_high"), "hrv"))
     if ts.sleep_history.status in ("warn", "act"):
-        out.append(Alert(ts.sleep_history.status, f"Sleep history {ts.sleep_history.note.lower()} (Garmin)",
+        out.append(Alert(ts.sleep_history.status, f"Recent sleep is {ts.sleep_history.note.lower()}, says Garmin",
                          S.action(cfg, "sleep_history"), "sleep_history"))
     for n in (model.nights.get(now.date()), model.nights.get(now.date() - timedelta(days=1))):
         if n and n.hours is not None and n.score is not None and night_level(n, cfg) == "act":
@@ -1074,10 +1082,10 @@ def day_alerts(ts: Today, model: Model, cfg: dict, now: datetime) -> list[Alert]
             break
     if ts.bedtime.status == "warn":
         hh, mm = divmod(int(round(ts.bedtime.value + 720)) % 1440, 60)
-        out.append(Alert("warn", f"Bedtime is the lever — 7-day mean {hh:02d}:{mm:02d}",
+        out.append(Alert("warn", f"Bedtime is too late — {hh:02d}:{mm:02d} on average",
                          S.action(cfg, "bedtime"), "bedtime"))
     if ts.acwr.status == "warn":
-        out.append(Alert("warn", f"Ramp outrunning the base — ACWR {ts.acwr.value:.2f} two weeks running",
+        out.append(Alert("warn", f"Load is rising too fast — ratio {ts.acwr.value:.2f}, two weeks running",
                          S.action(cfg, "acwr"), "acwr"))
     return out
 
