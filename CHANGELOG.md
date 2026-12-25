@@ -2,8 +2,42 @@
 
 All notable changes, newest first. Versions follow [semantic versioning](https://semver.org):
 **major** = a change that needs action (config format, removed feature), **minor** = new
-features, **patch** = fixes. The running version is shown in the dashboard header.
+features, **patch** = fixes. The running version is shown at the bottom of each page.
 How to release: [docs/releasing.md](docs/releasing.md).
+
+## [1.4.0] - 2026-12-25
+
+New look and layout for an at-a-glance overview (#4). No config change, no new Garmin
+data, and every verdict is computed as before.
+
+### Added
+- **Today** opens with one field that answers "can I go hard today": green when open,
+  blue when closed, with the earliest opening time. The five checks are lanes that fill
+  up to a finish line, so you see how close each one is.
+- **This week as a strip**, Monday to Sunday: time, kind of session, running km, the
+  night before and each session's verdict. The heading says what's left of the running
+  target and how much that is per day.
+- **Limits drawn as green / amber / red stretches** next to each number instead of text.
+  Tap a line for the rule behind it and the value at the same point last week.
+- **Season**: the whole season in one picture that fits a phone - plan and running done
+  per week, phases, races as flags - plus every phase with its weeks.
+- **Health**: six signals over 90 days as 7-day averages against what's normal, with a
+  summary of which ones are off.
+- The header says **how old the data is** ("Data as of Fri 17 May, 18:12 (3 h ago)"),
+  also on the hosted copy.
+- `python -m tests.demo OUT_DIR`: the pages with a made-up season, for screenshots and
+  layout work.
+
+### Changed
+- **Alerts are grouped by problem**: the same problem on several days is one entry with
+  one action. *Act now* is always open. Alerts already marked as viewed show up once more,
+  because the entries changed.
+- Every status is a shape as well as a colour: disc, triangle, diamond, ring.
+- On phones the pages sit in a bar at the bottom; controls are at least 40 px high.
+- Bedtime, sleep score and load ratio trends moved from the first page to Health. The
+  version moved from the header to the bottom of the page.
+- Styles and scripts live in `assets/` and are written into each page at build time; the
+  pages still load nothing from elsewhere.
 
 ## [1.3.1] - 2026-12-25
 

@@ -1,8 +1,8 @@
 # Releasing
 
 Each release is a git tag `vX.Y.Z` on `main` plus a GitHub release whose notes are the
-version's section of [CHANGELOG.md](../CHANGELOG.md). The dashboard header shows the
-`VERSION` it was built from.
+version's section of [CHANGELOG.md](../CHANGELOG.md). The bottom of each page shows
+the `VERSION` it was built from.
 
 **Which number:** major = needs action from the user (config format change, removed
 feature); minor = new features; patch = fixes only.
