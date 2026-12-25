@@ -67,10 +67,6 @@ def hmin_s(sec: float | None) -> str:
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else mmss(s)
 
 
-def clock(dt: datetime | None) -> str:
-    return f"{dt:%H:%M}" if dt else DASH
-
-
 def clock_noon(minutes_after_noon: float | None) -> str:
     if minutes_after_noon is None:
         return DASH
@@ -108,12 +104,10 @@ STATUS_LABEL = {"good": "on target", "warn": "drifting", "act": "act now", "none
 shown = M.shown
 
 
-def icon(status: str) -> str:
-    """The verdict as a shape and a colour: green disc, amber triangle, red diamond,
-    hollow ring for no data. Nothing to judge (yet): an empty slot."""
-    label = STATUS_LABEL.get(status)
-    return (f'<i class="ic ic-{status}" role="img" aria-label="{label}" title="{label}"></i>' if label
-            else '<i class="ic"></i>')
+def said(status: str) -> str:
+    """The verdict as a word for screen readers; on the page it is the colour of the
+    number and the bar."""
+    return f'<span class="vh">{STATUS_LABEL[status]}: </span>' if status in STATUS_LABEL else ""
 
 
 def num(value: str, rest: str = "") -> str:
@@ -126,8 +120,8 @@ def row(key: str, label: str, value: str, status: str, rule: str, gauge: str = "
     rule behind the colour. data-v is the verdict key its alert carries."""
     v = f' data-v="{key}"' if key else ""
     before = f"<p>Same point last week: {prev}.</p>" if prev and prev != DASH else ""
-    return (f'<details class="row {cls} st-{status}"{v}><summary>{icon(status)}'
-            f'<span class="r-l">{label}{f"<small>{note}</small>" if note else ""}</span>'
+    return (f'<details class="row {cls} st-{status}"{v}><summary>'
+            f'<span class="r-l">{said(status)}{label}{f"<small>{note}</small>" if note else ""}</span>'
             f'<span class="r-v">{value}</span>{gauge}</summary>'
             f'<div class="r-x"><p>{rule}</p>{before}</div></details>')
 
@@ -148,90 +142,71 @@ def zone_text(zones: list[M.Zone], unit: str) -> str:
 # --------------------------------------------------------------------------
 # today: the gate
 # --------------------------------------------------------------------------
-GATE_WORD = {"open": "Open", "closed": "Closed", "nodata": "No data yet"}
-FIELD = {"open": "#08662f", "closed": "#1a4fc4", "nodata": "#4a4f57"}     # browser bar, as in page.css
+GATE = {"open": ("Open", "good"), "closed": ("Closed", "act"), "nodata": ("No data yet", "none")}
+CHECK_NAME = {"Two solid nights": "Last two nights", "since sub-T": "since threshold",
+              "since over-cap/race/test": "since race or over-cap"}
 
 
-def gate(m: Model, cfg: dict, hs: M.HardSession, ts: M.Today, now: datetime) -> str:
-    """Is a hard session fine today? Five checks as five lanes that fill towards the
-    finish line; the field turns green when all of them are across."""
-    today = now.date()
-    fails = [c for c in hs.checks if c.state == "fail"]
+def gate(hs: M.HardSession, ts: M.Today, now: datetime) -> str:
+    """Is a hard session fine today? The answer, when it changes, and the five checks:
+    each one a bar that is full and green when it passes."""
     if hs.state == "closed":
-        top = max((c for c in fails if c.opens), key=lambda c: c.opens, default=None)
+        top = max((c for c in hs.checks if c.state == "fail" and c.opens), key=lambda c: c.opens, default=None)
         morning = bool(top and top.label in ("Readiness", "Two solid nights"))
         lead = f"Opens {when(hs.opens, now, morning)} at the earliest" if hs.opens else "Not today"
-        names = [c.label[:1].lower() + c.label[1:] if not c.label[:1].isdigit() else c.label for c in fails]
-        why = f"{len(fails)} of {len(hs.checks)} checks hold it back: {', '.join(names)}."
-    elif hs.state == "nodata":
-        lead = "Not enough data to say"
-        why = " · ".join(c.detail for c in hs.checks if c.state == "nodata")
-        why = why[:1].upper() + why[1:] + "."
     else:
-        lead, why = "All five checks pass", "Go when you're ready."
+        lead = "Not enough data to say" if hs.state == "nodata" else "All five checks pass"
 
     # the reading's own verdict, which can be amber while the check still passes
     side = {"Readiness": ("readiness", ts.readiness.status), "Recovery time": ("recovery", ts.recovery.status)}
-    lanes = ""
+    rows = ""
     for c in hs.checks:
         key, st = side.get(c.label, ("", "neutral"))
-        flag = icon(st) if st in ("warn", "act") and c.state == "ok" else ""
-        mark = {"ok": "✓", "fail": "✕", "nodata": "?"}[c.state]
-        said = {"ok": "passes", "fail": "blocks", "nodata": "no data"}[c.state]
-        fill = "" if c.progress is None else f'<i class="ln-f" style="--p:{c.progress:.3f}"></i>'
-        lanes += (f'<li class="lane l-{c.state} st-{st}"{f" data-v={chr(34)}{key}{chr(34)}" if key else ""}>{fill}'
-                  f'<span class="ln-t"><b>{escape(c.label)}{flag}</b><span>{escape(c.detail)}</span></span>'
-                  f'<span class="ln-m" role="img" aria-label="{said}">{mark}</span></li>')
-
-    n = m.nights.get(today)
-    if n and n.hours:
-        level = M.night_level(n, cfg)
-        word = {"good": "solid", "warn": "almost solid", "act": "not solid", None: "no score"}[level]
-        night = (f'Last night <b>{n.hours:.1f} h</b>, score {f"{n.score:.0f}" if n.score is not None else DASH}, '
-                 f'{word}<br>{clock(n.bedtime)} to {clock(n.wake)}')
-    else:
-        last_n = max((d for d, x in m.nights.items() if x.hours), default=None)
-        night = f'Last night: no sleep data{f" since {last_n:%a}" if last_n else ""}'
-    return f"""<section class="gate field"><div class="in">
-<div class="gate-h"><p class="over">Hard session today</p><h1>{GATE_WORD[hs.state]}</h1>
-<p class="lead">{lead}</p><p>{escape(why)}</p><p class="night">{night}</p></div>
-<ol class="lanes">{lanes}</ol>
+        name = c.label
+        for a, b in CHECK_NAME.items():
+            name = name.replace(a, b)
+        tone = {"fail": "act", "nodata": "none"}.get(c.state) or (st if st in ("warn", "act") else "good")
+        word = {"ok": "passes", "fail": "blocks", "nodata": "no data"}[c.state]
+        rows += (f'<li class="chk c-{tone} st-{st}"{f" data-v={chr(34)}{key}{chr(34)}" if key else ""} data-tip="{escape(c.label)}\n{escape(c.detail)}">'
+                 f'<span class="c-l">{escape(name)}<span class="vh"> {word}</span></span><span class="c-v">{escape(c.brief or c.detail)}</span>'
+                 f'<span class="track" aria-hidden="true"><i class="fill" style="width:{(c.progress or 0) * 100:.0f}%"></i></span></li>')
+    word, tone = GATE[hs.state]
+    return f"""<section class="head"><div class="in">
+<div class="head-t"><p class="over">Hard session today</p><h1 class="c-{tone}">{word}</h1><p class="lead">{lead}</p></div>
+<ol class="chks">{rows}</ol>
 </div></section>"""
 
 
 # --------------------------------------------------------------------------
 # this week
 # --------------------------------------------------------------------------
-KIND = {"subt": "q", "speed": "q", "race": "q", "test": "q", "long": "l", "easy": "e", "ride": "r"}
+KIND = {"subt": "Hard", "speed": "Hard", "race": "Race", "test": "Test", "long": "Long", "easy": "Easy", "ride": "Ride", "gym": "Gym"}
 
 
-def week_headline(w: M.Week, now: datetime) -> tuple[str, str]:
+def week_left(w: M.Week, now: datetime) -> str:
     """What is left of the week, in words."""
-    rk, thr = w.run_km, w.threshold
+    rk = w.run_km
     ran_today = any(s.act.sport == "run" and s.act.day == now.date() for s in w.sessions)
     days = w.days_left + (0 if ran_today else 1)
-    bits = ["no days left" if days == 0 else "last day" if days == 1 else f"{days} days left"]
     if not rk.target:
-        title = f"{rk.value:.0f} km so far"
+        text = f"{rk.value:.0f} km so far"
     elif rk.status == "good":
-        title = "Running target reached"
+        text = "Running target reached"
     elif rk.value > rk.target:
-        title = f"{rk.value - rk.target:.0f} km over the running target"
+        text = f"{rk.value - rk.target:.0f} km over the running target"
     else:
-        left = rk.target - rk.value
-        title = f"{left:.0f} km to go"
-        if days > 1:
-            bits.append(f"about {left / days:.0f} km a day")
-    if thr.target and thr.status == "neutral":
-        bits.append(f"{thr.target[0] - thr.value:.0f} km of threshold still open")
-    elif thr.target and thr.status == "good" and thr.value > 0:
-        bits.append("threshold work done")
-    text = ", ".join(bits)
-    return title, text[:1].upper() + text[1:]
+        text = f"{rk.target - rk.value:.0f} km to go"
+    return text + (", no days left" if days == 0 else " on the last day" if days == 1 else f", {days} days left")
 
 
-def week_strip(w: M.Week, m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
-    """Monday to Sunday: what was done, how long it took, how the nights were."""
+def session_status(s: M.Session) -> str:
+    """Races and gym aren't judged, so they stay neutral."""
+    return "neutral" if s.kind in ("race", "other", "gym") else s.status
+
+
+def week_strip(w: M.Week, season: S.Season, now: datetime) -> str:
+    """Monday to Sunday: a bar per session, as tall as it was long, in the colour of its
+    verdict; below it the running km and what it was."""
     by_day: dict[date, list[M.Session]] = {}
     for s in w.sessions:
         by_day.setdefault(s.act.day, []).append(s)
@@ -240,28 +215,23 @@ def week_strip(w: M.Week, m: Model, cfg: dict, season: S.Season, now: datetime) 
     for i in range(7):
         d = w.start + timedelta(days=i)
         ss = by_day.get(d, [])
-        blocks = "".join(
-            f'<a class="bk k-{KIND.get(s.kind, "g")}" href="#s-{escape(s.act.id)}" '
-            f'style="height:{max((s.act.duration_s or 0) / longest * 100, 5):.1f}%" '
-            f'data-tip="{escape(s.title)}\n{hmin(s.act.duration_s)} h{f" · HR {s.act.avg_hr:.0f}" if s.act.avg_hr else ""}" '
-            f'aria-label="{d:%A}: {escape(s.title)}, {hmin(s.act.duration_s)} hours'
-            f'{f", {STATUS_LABEL[s.status]}" if s.status in ("warn", "act") else ""}">'
-            f'{f"<span class=flagged>{icon(s.status)}</span>" if s.status in ("warn", "act") else ""}</a>' for s in ss)
+        blocks = ""
+        for s in ss:
+            st = session_status(s)
+            blocks += (f'<a class="bk b-{st}" href="#s-{escape(s.act.id)}" '
+                       f'style="height:{max((s.act.duration_s or 0) / longest * 100, 5):.1f}%" '
+                       f'data-tip="{escape(s.title)}\n{hmin(s.act.duration_s)} h{f" · HR {s.act.avg_hr:.0f}" if s.act.avg_hr else ""}" '
+                       f'aria-label="{d:%A}: {escape(s.title)}, {hmin(s.act.duration_s)} hours'
+                       f'{f", {STATUS_LABEL[st]}" if st in STATUS_LABEL else ""}"></a>')
         km = sum(s.act.km for s in ss if s.act.sport == "run")
-        level = M.night_level(m.nights.get(d), cfg) if d <= now.date() else None
         race = season.race_on(d)
-        sleep = {"good": "solid", "warn": "almost solid", "act": "not solid"}.get(level, "")
+        # the hardest thing that day names it
+        kinds = [k for k in ("Race", "Test", "Hard", "Long", "Easy", "Ride", "Gym") if any(KIND.get(s.kind, "Gym") == k for s in ss)]
+        what = kinds[0] if kinds else escape(race.short) if race and d >= now.date() else "Rest" if d < now.date() else ""
         cls = " today" if d == now.date() else " ahead" if d > now.date() else ""
-        out += (f'<li class="day{cls}"><div class="d-b">{blocks}'
-                f'{f"<span class=d-r>{escape(race.short)}</span>" if race else ""}</div>'
-                f'<span class="d-d">{d:%a}</span>'
-                f'<span class="d-k">{f"{km:.1f}" if km else ("" if d > now.date() else DASH)}</span>'
-                f'<i class="moon m-{level or "none"}"'
-                f'{f" role=img aria-label={chr(34)}Night: {sleep}{chr(34)} title={chr(34)}Night to {d:%a}: {sleep}{chr(34)}" if sleep else ""}></i></li>')
-    legend = "".join(f'<span><i class="sw k-{k}"></i>{t}</span>' for k, t in
-                     (("q", "quality"), ("l", "long"), ("e", "easy"), ("r", "ride"), ("g", "gym, other")))
-    return (f'<ol class="strip">{out}</ol><p class="legend">{legend}'
-            f'<span class="lg-r">Height is time, the number is running km, the dot is the night before</span></p>')
+        out += (f'<li class="day{cls}"><div class="d-b">{blocks}</div><span class="d-d">{d:%a}</span>'
+                f'<span class="d-w">{what}</span><span class="d-k">{f"{km:.0f} km" if km else ""}</span></li>')
+    return f'<ol class="strip">{out}</ol>'
 
 
 def km_rows(w: M.Week, cfg: dict) -> str:
@@ -270,16 +240,15 @@ def km_rows(w: M.Week, cfg: dict) -> str:
     late = " Falling short only counts once the week is over."
     band = thr.target
     hi = max((band[1] if band else 0) * 1.45, (thr.value + oc.value) * 1.08, 4)
-    over = (f'<span class="t-act st-act" data-v="over_cap">{oc.value:.1f} km over the cap</span>' if oc.value > 0
-            else "none over the cap")
+    over = f'<small class="st-act" data-v="over_cap">{oc.value:.1f} km over the cap</small>' if oc.value > 0 else ""
     marks = [(v, f"{v:g}") for v in dict.fromkeys(band)] if band and band[1] else []
     a = row("threshold", "Threshold", num(f"{thr.value:.1f}", f"of {M.band_text(*band)} km" if band else "km, no target"),
             thr.status,
             f"Distance of threshold reps at or under their heart-rate cap: {th['cap_long_bpm']} for reps from "
             f"{th['long_rep_m']} m, {th['cap_short_bpm']} for shorter ones. Reps over the cap are the red part and don't count. "
             + (zone_text(thr.zones, "km") + late if band else "This week has no threshold target."),
-            C.gauge(thr.value, thr.zones, 0, hi, thr.status, fill=True, extra=oc.value, marks=marks),
-            note=over, prev=f"{thr.prev:.1f} km" if thr.prev is not None else "", cls="big")
+            C.gauge(thr.value, thr.zones, 0, hi, thr.status, fill=True, extra=oc.value, marks=marks) + over,
+            prev=f"{thr.prev:.1f} km" if thr.prev is not None else "", cls="big")
     b = row("run_km", "Running", num(f"{rk.value:.1f}", f"of {rk.target:g} km" if rk.target else "km, no target"), rk.status,
             (zone_text(rk.zones, "km") + late) if rk.target else "This week has no running target.",
             C.gauge(rk.value, rk.zones, 0, max((rk.target or 0) * 1.35, rk.value * 1.08, 10), rk.status, fill=True,
@@ -288,10 +257,9 @@ def km_rows(w: M.Week, cfg: dict) -> str:
     return a + b
 
 
-def week_section(w: M.Week, m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
-    title, sub = week_headline(w, now)
-    return (f'<section class="week"><h2>{title}</h2><p class="sub">{sub}</p>'
-            f'{week_strip(w, m, cfg, season, now)}<div class="km">{km_rows(w, cfg)}</div></section>')
+def week_section(w: M.Week, cfg: dict, season: S.Season, now: datetime) -> str:
+    return (f'<section class="week"><h2>This week</h2><p class="sub">{week_left(w, now)}</p>'
+            f'<div class="km">{km_rows(w, cfg)}</div>{week_strip(w, season, now)}</section>')
 
 
 # --------------------------------------------------------------------------
@@ -307,31 +275,31 @@ def attention(alerts: list[M.Alert]) -> str:
     groups = M.group_alerts(alerts)
 
     def entry(g: M.AlertGroup) -> str:
-        if len(g.items) == 1 and not g.items[0].title:
-            facts = ""
+        facts = [a.detail or (a.what if g.items[0].title else "") for a in g.items]
+        days = list(dict.fromkeys(f.split(" — ")[0] for f in facts))
+        if len(g.items) > 1 and g.action and all(" — " in f for f in facts):
+            # the same thing several times: when is enough, the numbers are one tap away
+            text = f'<p class="al-d" data-tip="{escape(chr(10).join([g.title, *facts]))}">{len(facts)} times: {escape(", ".join(days))}</p>'
         else:
-            facts = "<ul>" + "".join(
-                f"<li>{escape(a.detail or a.what)}{'' if g.action else f'<br><b>{escape(a.action)}</b>'}</li>"
-                for a in g.items) + "</ul>"
-        many = f' <span class="times">{len(g.items)}×</span>' if len(g.items) > 1 else ""
-        return (f'<li class="al al-{g.level}" data-k="{g.key}" data-id="{alert_id(g)}">{icon(g.level)}<div>'
-                f'<p class="al-w">{escape(g.title)}{many}</p>'
-                f'{f"<p class=al-a>{escape(g.action)}</p>" if g.action else ""}{facts}</div>'
-                f'<button class="al-v" type="button" aria-pressed="false" aria-label="Mark as viewed" title="Mark as viewed">'
-                f'✓</button></li>')
+            text = "".join(f'<p class="al-d">{escape(f)}</p>{"" if g.action else f"<p>{escape(a.action)}</p>"}'
+                           for f, a in zip(facts, g.items) if f or not g.action)
+        return (f'<li class="al al-{g.level}" data-k="{g.key}" data-id="{alert_id(g)}"><div>'
+                f'<p class="al-w">{said(g.level)}{escape(g.title)}</p>'
+                f'{f"<p>{escape(g.action)}</p>" if g.action else ""}{text}</div>'
+                f'<button class="al-v" type="button" aria-pressed="false" title="Mark as viewed">Got it</button></li>')
 
     act = [g for g in groups if g.level == "act"]
     warn = [g for g in groups if g.level != "act"]
     body = ""
     if act:
-        body += (f'<div class="al-g" data-lvl="act"><h3>Act now <span class="n">{len(act)}</span></h3>'
+        body += (f'<div class="al-g" data-lvl="act"><h3 class="vh">Act now <span class="n">{len(act)}</span></h3>'
                  f'<ul class="als">{"".join(map(entry, act))}</ul></div>')
     if warn:
         body += (f'<details class="al-g" data-lvl="warn" data-keep="drifting" data-start="{"closed" if act else "open"}"><summary><h3>Drifting '
                  f'<span class="n">{len(warn)}</span></h3></summary><ul class="als">{"".join(map(entry, warn))}</ul></details>')
     body += ('<details class="al-g" data-lvl="seen" hidden><summary><h3>Viewed <span class="n">0</span></h3></summary>'
              '<ul class="als"></ul></details>') if groups else ""
-    clear = f'<p class="clear"{" hidden" if groups else ""}>{icon("good")}Nothing needs your attention.</p>'
+    clear = f'<p class="clear"{" hidden" if groups else ""}>Nothing needs your attention.</p>'
     return f'<section class="att" id="alerts"><h2>Needs attention</h2>{clear}{body}</section>'
 
 
@@ -438,19 +406,19 @@ def targets(w: M.Week, cfg: dict, ts: M.Today) -> str:
             f"Goal {gym.target} sessions. Amber once that can't be reached any more." if gym.target else "No gym target set.",
             C.pips(["done"] * int(gym.value), gym.target or 0), prev=p0(gym.prev))]
 
-    def group(key: str, title: str, rows: list[str], statuses: list[str]) -> str:
-        judged = [s for s in statuses if s in STATUS_LABEL]
-        off = sum(s in ("warn", "act") for s in statuses)
-        text = f"{off} off target" if off else "on target" if "good" in judged else "in progress"
-        return (f'<details class="grp" data-keep="{key}"><summary><h3>{title}</h3><span class="g-i">'
-                f'{"".join(icon(s) for s in judged)}</span><span class="g-t">{text}</span></summary>{"".join(rows)}</details>')
+    def group(key: str, title: str, rows: list[str], judged: dict[str, str]) -> str:
+        off = [n for n, s in judged.items() if s in ("warn", "act")]
+        st = M.worst(*judged.values()) if off else "good" if "good" in judged.values() else "neutral"
+        text = ", ".join(off) if off else "on target" if st == "good" else "in progress"
+        return (f'<details class="grp" data-keep="{key}" data-start="closed"><summary><h3>{title}</h3>'
+                f'<span class="g-t c-{st}">{said(st) if off else ""}{text}</span></summary>{"".join(rows)}</details>')
 
     long_st = lr.status if lr else "neutral"
-    return f"""<section class="targets"><h2>All targets</h2><p class="sub">Tap a line for the rule behind it.</p><div class="grps"><div>
-{group("running", "Running", rows_run, [rd.status, w.easy.status, long_st])}
-{group("load", "Load and gym", rows_load, [ac.status, gym.status])}</div><div>
-{group("sleep", "Sleep and recovery", rows_sleep, [sn.status, bed.status, hv.status, sh.status])}
-{group("bike", "Bike", rows_bike, [bh.status, rs.status, w.discipline_m.status])}</div></div></section>"""
+    return f"""<section class="targets"><h2>All targets</h2><div class="grps"><div>
+{group("running", "Running", rows_run, {"run days": rd.status, "easy runs": w.easy.status, "long run": long_st})}
+{group("load", "Load and gym", rows_load, {"load ratio": ac.status, "gym": gym.status})}</div><div>
+{group("sleep", "Sleep and recovery", rows_sleep, {"solid nights": sn.status, "bedtime": bed.status, "HRV": hv.status, "sleep history": sh.status})}
+{group("bike", "Bike", rows_bike, {"hours": bh.status, "running share": rs.status, "discipline": w.discipline_m.status})}</div></div></section>"""
 
 
 # --------------------------------------------------------------------------
@@ -517,10 +485,10 @@ def sessions_section(w: M.Week, cfg: dict) -> str:
     rows = ""
     for s in w.sessions:
         fig, detail = session_detail(s, cfg)
-        st = s.status if s.kind not in ("race", "other") else "neutral"
+        st = session_status(s)
         rows += (f'<details class="sess" id="s-{escape(s.act.id)}"><summary><span class="sd">{s.act.start:%a}</span>'
-                 f'<i class="sw k-{KIND.get(s.kind, "g")}"></i><span class="stt">{escape(s.title)}{" ✓" if s.accepted else ""}</span>'
-                 f'<span class="sf">{fig}</span>{icon(st)}</summary><div class="sdet">{detail}</div></details>')
+                 f'<span class="stt">{said(st)}{escape(s.title)}{", accepted" if s.accepted else ""}</span>'
+                 f'<span class="sf{"" if s.reps else f" c-{st}"}">{fig}</span></summary><div class="sdet">{detail}</div></details>')
     return (f'<section class="sessions"><h2>Sessions this week</h2>'
             f'{rows or "<p class=sub>No sessions yet this week.</p>"}</section>')
 
@@ -533,7 +501,7 @@ def last_weeks(m: Model, cfg: dict, season: S.Season, now: datetime, n: int = 12
 
 def panel(title: str, value: str, note: str, body: str, legend: str = "", status: str = "", cls: str = "") -> str:
     """A chart with its finding on top: title, the number that matters, one line of reading help."""
-    return (f'<div class="panel {cls}{f" st-{status}" if status else ""}"><div class="p-h"><h3>{icon(status) if status in STATUS_LABEL else ""}{title}</h3>'
+    return (f'<div class="panel {cls}{f" st-{status}" if status else ""}"><div class="p-h"><h3>{said(status)}{title}</h3>'
             f'<p class="p-v">{value}</p></div>{f"<p class=p-n>{note}</p>" if note else ""}{body}'
             f'{f"<p class=legend>{legend}</p>" if legend else ""}</div>')
 
@@ -614,8 +582,8 @@ def home(m: Model, cfg: dict, season: S.Season, now: datetime,
     if now.date().weekday() < cfg["app"]["carryover_days"]:
         # last week's missed targets stay visible for the first days of the new week
         rows += M.carryover_alerts(previous, cfg, f"Last week ({week_label(season, previous.start)})")
-    return f"""{gate(m, cfg, hs, ts, now)}
-<main><div class="in two">{week_section(w, m, cfg, season, now)}{attention(rows)}</div>
+    return f"""{gate(hs, ts, now)}
+<main><div class="in two">{week_section(w, cfg, season, now)}{attention(rows)}</div>
 <div class="in">{targets(w, cfg, ts)}<script>keep()</script>{sessions_section(w, cfg)}</div>
 {trends(m, cfg, season, now, summ)}</main>"""
 
@@ -642,7 +610,7 @@ def race_results(m: Model, cfg: dict, season: S.Season, today: date) -> dict[dat
 def season_page(m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
     today = now.date()
     if season.missing or not (season.races or season.phases):
-        return ('<section class="field head"><div class="in"><h1>No season plan yet</h1><p class="lead">Copy '
+        return ('<section class="head"><div class="in"><h1>No season plan yet</h1><p class="lead">Copy '
                 '<code>config.example.toml</code> to <code>private/config.toml</code> and fill in '
                 '<code>[season]</code>, races, phases and weekly targets.</p></div></section><main></main>')
 
@@ -676,8 +644,8 @@ def season_page(m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
     if main_race:
         days = (main_race.date - today).days
         big = "Today" if days <= 0 else "1 day" if days == 1 else f"{days} days" if days < 14 else f"{round(days / 7)} weeks"
-        head = f'<p class="over">{escape(main_race.name)}, {main_race.date:%a %d %B}</p><h1>{big}</h1>'
-        lead = "The main race on the plan" if main_race.priority == "A" else "The next race on the plan"
+        head = f'<p class="over">{"Main race" if main_race.priority == "A" else "Next race"}</p><h1>{big}</h1>'
+        lead = f"{'' if days <= 0 else 'to '}{escape(main_race.name)}, {main_race.date:%a %d %b}"
     else:
         head, lead = '<p class="over">Season</p><h1>Done</h1>', "No more races on the plan"
     # done against planned over the weeks that are finished and had a target
@@ -706,7 +674,7 @@ def season_page(m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
         races = "".join(f'<span class="wr">{escape(r.name)}</span>' for r in season.races if w <= r.date < w + timedelta(days=7))
         km = (num(f"{a:.0f}", f"of {t:g}" if t else "km") if a is not None else f'<span>{f"{t:g} km" if t else DASH}</span>')
         bar = C.gauge(a, zones, 0, max((t or 0) * 1.35, (a or 0) * 1.05, 10), st, fill=True) if t or a else '<span class="gauge"></span>'
-        return (f'<li class="wkr st-{st}{" now" if i == cur else ""}">{icon(st)}<span class="w-l">{week_label(season, w)}'
+        return (f'<li class="wkr st-{st}{" now" if i == cur else ""}"><span class="w-l">{said(st)}{week_label(season, w)}'
                 f'<small>{w:%d %b}</small></span>{bar}<span class="r-v">{km}</span>{races}</li>')
 
     phases = ""
@@ -737,8 +705,8 @@ def season_page(m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
 
     ahead = "".join(race_row(r) for r in season.races if r.date >= today and r.date not in results)
     past = "".join(race_row(r) for r in reversed(season.races) if r.date < today or r.date in results)
-    return f"""<section class="field head season"><div class="in"><div class="head-t">{head}<p class="lead">{lead}</p>{track}</div>{fact_list(facts)}{ribbon}
-<p class="legend">{sw("dn", "run")}{sw("pl", "planned")}{sw("fl", "race")}</p></div></section>
+    return f"""<section class="head season"><div class="in"><div class="head-t">{head}<p class="lead">{lead}</p>{track}</div>{fact_list(facts)}{ribbon}
+<p class="legend">{sw("dn", "run")}{sw("dn s1", "this week")}{sw("pl", "planned")}{sw("fl", "race")}</p></div></section>
 <main><div class="in two">
 <section><h2>Phase by phase</h2><p class="sub">Running km per week against the plan.</p>{phases or '<p class="sub">No phases in the plan yet.</p>'}</section>
 <section class="races">{f"<h2>Races ahead</h2><ul>{ahead}</ul>" if ahead else ""}{f"<h2>Results</h2><ul>{past}</ul>" if past else ""}</section>
@@ -770,14 +738,15 @@ def health_page(m: Model, cfg: dict, now: datetime) -> str:
     mean = lambda vals: statistics.fmean(vals) if vals else None
     tips = lambda vals, f: [f"{d:%a %d %b}\n{f(v)}" if v is not None else "" for d, v in zip(days, vals)]
     off: list[str] = []             # the signals the headline names
-    panels, glance = [], []
+    panels, glance, states = [], [], []
 
     def add(name: str, title: str, value: str, note: str, chart: str, status: str, legend: str) -> None:
         if status in ("warn", "act"):
             off.append(name)
         key = title.lower().replace(" ", "-")
         panels.append(f'<div id="{key}">{panel(title, value, note, chart, legend, status)}</div>')
-        glance.append(f'<li><a href="#{key}">{icon(status)}<span>{title}</span>{value}</a></li>')
+        states.append(status)
+        glance.append(f'<li><a href="#{key}" class="st-{status}"><span>{said(status)}{title}</span>{value}</a></li>')
 
     dots, avg = sw("raw", "single days"), sw("line", "7-day average")
 
@@ -898,8 +867,7 @@ def health_page(m: Model, cfg: dict, now: datetime) -> str:
         lead = f"Look at {names}"
     else:
         head, lead = "All normal", "Every signal is inside its normal range"
-    return f"""<section class="field head"><div class="in"><div class="head-t"><p class="over">Body signals</p><h1>{head}</h1><p class="lead">{lead}</p>
-<p>The last 90 days, each signal against what is normal for you.</p></div><ul class="glance">{"".join(glance)}</ul></div></section>
+    return f"""<section class="head"><div class="in"><div class="head-t"><p class="over">Body signals</p><h1 class="c-{M.worst(*states)}">{head}</h1><p class="lead">{lead}</p></div><ul class="glance">{"".join(glance)}</ul></div></section>
 <main><div class="in"><div class="panels">{"".join(panels)}</div>{stages}</div></main>"""
 
 
@@ -944,20 +912,23 @@ def asset(name: str) -> str:
 
 
 def shell(title: str, active: str, context: tuple[str, str], synced: datetime | None, body: str, auto_sync: float,
-          coach_ui: tuple[str, str] = ("", ""), hosted: bool = False, field: str = "closed") -> str:
+          coach_ui: tuple[str, str] = ("", ""), hosted: bool = False, gate_state: str = "nodata") -> str:
     nav = "".join(f'<a href="{href}"{" class=on aria-current=page" if key == active else ""}>{name}</a>' for key, name, href in NAV)
     # always with the day: a phone may show a page that was loaded yesterday
     asof = (f'<time id="syncedat" data-at="{synced.timestamp():.0f}" datetime="{synced.isoformat()}">Data as of {synced:%a&nbsp;%d&nbsp;%b, %H:%M}</time>'
             if synced else '<span id="syncedat">Never synced</span>')
-    legend = "".join(f"<span>{icon(s)}{t}</span>" for s, t in STATUS_LABEL.items())
-    svg = f"%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23{FIELD['closed'][1:]}'/%3E%3Cpath d='M5 11h22M5 16h22M5 21h22' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M23 7v18' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E"
+    legend = "".join(f'<span class="c-{s}">{t}</span>' for s, t in STATUS_LABEL.items())
+    # the tab icon carries the answer: green bars when a hard session is fine, red when not
+    tone = {"open": "1fb537", "closed": "e5383b"}.get(gate_state, "7b8188")
+    svg = (f"%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0c0d'/%3E"
+           f"%3Cpath d='M7 25V15M16 25V7M25 25V12' stroke='%23{tone}' stroke-width='5'/%3E%3C/svg%3E")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{'<meta name="robots" content="noindex,nofollow">' if hosted else ""}
-<meta name="theme-color" content="{FIELD[field]}"><link rel="icon" href="data:image/svg+xml,{svg}">
+<meta name="theme-color" content="#fff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0b0c0d" media="(prefers-color-scheme:dark)"><link rel="icon" href="data:image/svg+xml,{svg}">
 <title>{escape(title)}</title><style>{asset("page.css")}</style><script>{asset("keep.js")}</script></head>
-<body class="f-{field}" data-auto-sync="{auto_sync:g}" data-hosted="{1 if hosted else 0}">
-<header class="top field"><div class="in"><p class="ctx"><b>{context[0]}</b><span>{context[1]}</span></p><nav>{nav}</nav>
+<body data-gate="{gate_state}" data-auto-sync="{auto_sync:g}" data-hosted="{1 if hosted else 0}">
+<header class="top"><div class="in"><p class="ctx"><b>{context[0]}</b><span>{context[1]}</span></p><nav>{nav}</nav>
 <div class="act">{asof}{coach_ui[0]}{"" if hosted else '<button id="syncbtn" class="btn" type="button" hidden>Sync</button>'}</div></div></header>
 {body}
 <footer class="in"><p class="legend">{legend}</p><p>{"Hosted copy, read only. " if hosted else ""}v{version()}</p></footer>
@@ -994,9 +965,9 @@ def build(cache: Path, out: Path, config: Path | None = None,
                                               coach.prompt(season, cfg, now.date(), m))
     ts = M.today_state(m, cfg, now)
     hs = M.hard_session(m, cfg, season, now, ts)
-    page = lambda title, key, body, field="closed": shell(title, key, ctx, m.synced_at, body, auto, cu, hosted, field)
+    page = lambda title, key, body: shell(title, key, ctx, m.synced_at, body, auto, cu, hosted, hs.state)
     pages = {
-        "dashboard.html": page("Today", "home", home(m, cfg, season, now, ts, hs), hs.state),
+        "dashboard.html": page("Today", "home", home(m, cfg, season, now, ts, hs)),
         "season.html": page("Season", "season", season_page(m, cfg, season, now)),
         "health.html": page("Health", "health", health_page(m, cfg, now)),
     }

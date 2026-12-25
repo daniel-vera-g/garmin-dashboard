@@ -1,5 +1,5 @@
 """What the pages promise a reader (docs/design.md, "Look and layout"): gauges and
-lanes agree with the verdicts, one alert per problem, no dead controls on the hosted
+check bars agree with the verdicts, one alert per problem, no dead controls on the hosted
 copy, nothing loaded from elsewhere. Built from the synthetic season in tests/demo.py.
 """
 import re
@@ -48,8 +48,8 @@ class Zones(unittest.TestCase):
             self.assertTrue(0 <= left <= 100, left)
 
 
-class Lanes(unittest.TestCase):
-    """Each check of the hard-session gate is a lane that fills up to its line."""
+class CheckBars(unittest.TestCase):
+    """Each check of the hard-session gate is a bar that is full once it passes."""
 
     def gate(self, hours_later, *acts):
         now = datetime.combine(MON + timedelta(days=2), time(8)) + timedelta(hours=hours_later)
@@ -57,16 +57,16 @@ class Lanes(unittest.TestCase):
         m = model(*acts, nights=nights, readiness=readiness(now.date(), level="HIGH", score=80, recovery_h=2))
         return M.hard_session(m, cfg(), season(), now)
 
-    def test_a_lane_is_full_only_when_its_check_passes(self):
+    def test_a_bar_is_full_only_when_its_check_passes(self):
         for h in (0, 6, 24, 60):
             for c in self.gate(h, subt_session(1, [172, 173])).checks:
                 self.assertEqual(c.state == "ok", c.progress == 1.0, (h, c))
 
-    def test_a_waiting_lane_moves_towards_the_line(self):
-        lane = lambda h: next(c for c in self.gate(h, subt_session(1, [172])).checks if "over-cap" in c.label).progress
-        self.assertLess(0, lane(0))
-        self.assertLess(lane(0), lane(10))
-        self.assertLess(lane(10), 1)
+    def test_a_waiting_bar_fills_up(self):
+        bar = lambda h: next(c for c in self.gate(h, subt_session(1, [172])).checks if "over-cap" in c.label).progress
+        self.assertLess(0, bar(0))
+        self.assertLess(bar(0), bar(10))
+        self.assertLess(bar(10), 1)
 
     def test_no_data_is_not_a_position(self):
         m = model(nights=[])
@@ -158,10 +158,17 @@ class Pages(unittest.TestCase):
         self.assertEqual(html.count('class="wk now'), 1)
         self.assertEqual(len(re.findall(r'<span class="flag', html)), 5)
 
-    def test_every_status_colour_comes_with_a_shape_and_a_word(self):
+    def test_a_coloured_check_says_in_words_what_is_wrong(self):
+        """Colour is never the only sign: each of the five checks has its value next to it."""
+        checks = re.findall(r'<li class="chk c-(\w+)[^>]*>(.*?)</li>', self.local["dashboard.html"], re.S)
+        self.assertEqual(len(checks), 5)
+        for status, body in checks:
+            self.assertRegex(body, r'class="c-v"[^>]*>(?:<span class="vh">[^<]+</span>)?[^<]+<', status)
+
+    def test_no_icons(self):
+        """Owner's choice: colour and plain words, no marks to look up."""
         for name, html in self.local.items():
-            for tag in re.findall(r'<i class="ic ic-\w+"[^>]*>', html):
-                self.assertRegex(tag, r'aria-label="[^"]+"|aria-hidden="true"', name)
+            self.assertNotRegex(html, r'class="(?:ic|moon)\b', name)
 
     def test_names_from_garmin_and_the_plan_are_escaped(self):
         bad = '<img src=x onerror="alert(1)">'
@@ -172,12 +179,14 @@ class Pages(unittest.TestCase):
         for html in (B.home(m, cfg(), sea, now), B.season_page(m, cfg(), sea, now)):
             self.assertNotIn("<img", html)
 
-    def test_open_gate_turns_the_field_green(self):
+    def test_open_is_green_and_closed_is_red(self):
         with tempfile.TemporaryDirectory() as d:
             cache, conf = demo.make(Path(d), open_gate=True)
             page = B.build(cache, Path(d) / "o", config=conf, now=demo.NOW)[0].read_text()
-        self.assertIn('<body class="f-open"', page)
-        self.assertIn('<body class="f-closed"', self.local["dashboard.html"])
+        self.assertIn('data-gate="open"', page)
+        self.assertRegex(page, r'<h1 class="c-good">Open')
+        self.assertIn('data-gate="closed"', self.local["dashboard.html"])
+        self.assertRegex(self.local["dashboard.html"], r'<h1 class="c-act">Closed')
 
     def test_an_empty_cache_still_builds(self):
         with tempfile.TemporaryDirectory() as d:

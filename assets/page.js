@@ -79,8 +79,8 @@
       n[k]++;
       part(k).querySelector('.als').appendChild(li);
       b.setAttribute('aria-pressed',on?'true':'false');
-      b.title=on?'Viewed - click to mark as new':'Mark as viewed';
-      b.setAttribute('aria-label',b.title);
+      b.textContent=on?'Undo':'Got it';
+      b.title=on?'Mark as new again':'Mark as viewed';
     });
     ['act','warn','seen'].forEach(function(k){
       var p=part(k); if(!p)return;
