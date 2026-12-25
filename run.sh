@@ -34,6 +34,9 @@ fetch_plan() {
   else
     need_gh
     gh repo clone "${PLAN_REPO:-$(gh api user --jq .login)/training-plan}" private/plan -- -q
+    # commits there carry the same author as here, not the computer's default
+    git -C private/plan config user.name "$(git config user.name)"
+    git -C private/plan config user.email "$(git config user.email)"
   fi
   "$PY" coach.py replay private/plan
 }

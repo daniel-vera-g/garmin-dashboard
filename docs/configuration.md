@@ -32,7 +32,7 @@ placeholder, not a recommendation.
 | `[[race]]` | date, name, short name, priority A/B/C (A drives the header countdown), sport |
 | `[[phase]]` | name, start, end, default `run_km` and `threshold` band, `recovery` |
 | `[[week]]` | per-week overrides by week number `n`: `run_km`, `threshold`, `recovery` |
-| `[[session]]` | the coach's word on one session by `date` (optional `name`): `kind` = speed / subt / race / test to reclassify, `accept = true` to accept its verdict, `pace = "m:ss-m:ss"` (speed reps judged on pace), `note`. A reclassified or accepted hard session still starts the 48 h rest window |
+| `[[session]]` | the coach's word on one session by `date` (optional `name`): `kind` = speed / subt / race / test to reclassify (subt: every recorded interval counts, whatever its pace, against the cap), `accept = true` to accept its verdict, `pace = "m:ss-m:ss"` (speed reps judged on pace), `note`. A reclassified or accepted hard session still starts the 48 h rest window |
 
 Everything the coach decides - weekly targets, session verdicts, races, caps, tolerances,
 sleep and HRV targets, alert texts, the FTP - can be changed by a coach update. The rest is
