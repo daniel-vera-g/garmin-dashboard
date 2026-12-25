@@ -63,13 +63,9 @@ nav a.on{color:var(--ink);box-shadow:inset 0 2px 0 var(--ink)}
 .track{position:relative;display:block;height:8px;border-radius:4px;background:var(--track);overflow:hidden}
 .fill,.fill-over,.z{position:absolute;top:0;bottom:0}
 .fill{left:0;background:var(--s1)}
-.chk{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;align-items:baseline;padding:9px 0}
-.chk .track{grid-column:1/-1;height:6px}
-.chk .fill{background:var(--good)}
-.c-l{font-weight:600;color:var(--ink)}
-.c-v{text-align:right;color:var(--ink2)}
-.chk.c-act .fill{background:var(--act)}.chk.c-act .c-v{color:var(--t-act)}
-.chk.c-warn .fill{background:var(--warn)}.chk.c-warn .c-v{color:var(--t-warn)}
+.chk{display:flex;justify-content:space-between;gap:14px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}
+.c-l{color:var(--ink)}
+.c-v{text-align:right;font-weight:600}
 
 /* this week */
 main{display:block}
@@ -312,9 +308,6 @@ dialog.coach::backdrop{background:rgba(0,0,0,.5)}
  nav a.on{box-shadow:none;background:var(--tint);border-radius:8px}
  h1{font-size:48px}
  .head .in{grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px 72px;padding-top:44px;padding-bottom:16px;align-items:center}
- .chk{grid-template-columns:minmax(0,15fr) minmax(0,10fr) minmax(0,13fr);gap:0 20px;align-items:center;padding:8px 0}
- .chk .track{grid-column:2;grid-row:1}
- .chk .c-v{grid-column:3;grid-row:1;text-align:left}
  .two{grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:72px;padding-top:56px;padding-bottom:52px}
  .d-b{height:150px}
  .km{gap:0 40px}

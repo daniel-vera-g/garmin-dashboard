@@ -710,7 +710,6 @@ class Check:
     state: str                  # ok | fail | nodata
     detail: str
     opens: datetime | None = None
-    progress: float | None = 1.0   # 0-1, how close to passing; None when there's no data
     brief: str = ""                # the detail in a few words, for the page
 
 
@@ -719,12 +718,6 @@ class HardSession:
     state: str                  # open | closed | nodata
     checks: list[Check]
     opens: datetime | None
-
-
-def _elapsed(start: datetime, end: datetime, now: datetime) -> float:
-    """Share of a waiting window that has passed, 0-1."""
-    total = (end - start).total_seconds()
-    return min(max((now - start).total_seconds() / total, 0.0), 1.0) if total > 0 else 1.0
 
 
 def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
@@ -737,10 +730,9 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
     ts = ts or today_state(model, cfg, now)
     r = ts.reading
     if r is None or r.level is None:
-        checks.append(Check("Readiness", "nodata", "no readiness reading yet today", progress=None, brief="no reading yet"))
+        checks.append(Check("Readiness", "nodata", "no readiness reading yet today", brief="no reading yet"))
     elif r.level.upper() == "POOR":
-        checks.append(Check("Readiness", "fail", "readiness POOR", tomorrow,
-                            min((r.score or 0) / READINESS_ZONES[0][1], 0.95), f"{r.score or 0:.0f}, poor"))
+        checks.append(Check("Readiness", "fail", "readiness POOR", tomorrow, f"{r.score or 0:.0f}, poor"))
     else:
         checks.append(Check("Readiness", "ok", f"{r.level.title()} {r.score:.0f} \u2014 only POOR blocks",
                             brief=f"{r.score:.0f}, {r.level.lower()}"))
@@ -752,7 +744,7 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
     need_level = hc.get("red_night_ok_readiness", "")
     ready = READINESS_RANK.get(((r.level if r else None) or "").upper(), -1)
     if s1 is None or s2 is None:
-        checks.append(Check("Two solid nights", "nodata", "sleep missing for a night", progress=None, brief="a night is missing"))
+        checks.append(Check("Two solid nights", "nodata", "sleep missing for a night", brief="a night is missing"))
     elif s1 and s2:
         checks.append(Check("Two solid nights", "ok", "last two nights solid", brief="both solid"))
     elif reds == 0:
@@ -774,7 +766,6 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
         need = 2 if not s1 else 1
         checks.append(Check("Two solid nights", "fail", f"{night} not solid: {'; '.join(why)}",
                             datetime.combine(today + timedelta(days=need), time(7, 0)),
-                            0.5 if need == 1 or l2 != "act" else 0.08,
                             why[0] if len(why) == 1 else " and ".join(x.split(", needs")[0] for x in why)))
 
     # time since the last sub-T within cap / over-cap, race or test
@@ -795,7 +786,7 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
         checks.append(Check(f"{hc['hours_after_subt']} h since sub-T",
                             "fail" if opens > now else "ok",
                             f"last sub-T {last.act.day:%a %d %b} {last.act.end:%H:%M}{no_hr}",
-                            opens if opens > now else None, _elapsed(last.act.end, opens, now),
+                            opens if opens > now else None,
                             f"until {opens:%a %H:%M}" if opens > now else "clear"))
     else:
         checks.append(Check(f"{hc['hours_after_subt']} h since sub-T", "ok",
@@ -809,7 +800,6 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
         checks.append(Check(f"{hc['hours_after_overcap_race_test']} h since over-cap/race/test",
                             "fail" if opens > now else "ok",
                             f"{what} {last.act.day:%a %d %b} {last.act.end:%H:%M}", opens if opens > now else None,
-                            _elapsed(last.act.end, opens, now),
                             f"until {opens:%a %H:%M}" if opens > now else "clear"))
     else:
         checks.append(Check(f"{hc['hours_after_overcap_race_test']} h since over-cap/race/test",
@@ -817,12 +807,11 @@ def hard_session(model: Model, cfg: dict, season: S.Season, now: datetime,
 
     rec = ts.recovery
     if rec.value is None:
-        checks.append(Check("Recovery time", "nodata", "no recovery time yet", progress=None, brief="no reading yet"))
+        checks.append(Check("Recovery time", "nodata", "no recovery time yet", brief="no reading yet"))
     else:
         detail = f"{shown(rec.value, hc['max_recovery_hours'])} h left (max {hc['max_recovery_hours']} h) · read {rec.note}"
         checks.append(Check("Recovery time", "fail" if ts.recovery_opens else "ok", detail,
                             ts.recovery_opens,
-                            min(hc["max_recovery_hours"] / rec.value, 0.95) if ts.recovery_opens else 1.0,
                             f"{shown(rec.value, hc['max_recovery_hours'])} h left"
                             + (f", max {hc['max_recovery_hours']}" if ts.recovery_opens else "")))
 

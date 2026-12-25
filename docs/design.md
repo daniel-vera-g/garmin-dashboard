@@ -151,7 +151,8 @@ one blue for amounts and trend lines, so the coloured things are the ones to loo
 | Green, amber, red mean the same everywhere: on target, drifting, act now. White is not judged | Owner | One rule to remember, for numbers, bars and words |
 | No icons or marks for status, sessions or nights | Owner | They had to be looked up. A plain word next to the number says it |
 | Headline 40-48 px, not poster size | Owner | The reasons next to it matter as much as the word |
-| The five checks as thin bars with a short value ("score 65, needs 75") | Default | Which one blocks, and how far off it is, in one look |
+| The five checks as a short value in its colour ("score 65, needs 75"), no bars | Owner | A first version had bars for "how close to passing"; a low readiness that still passes was a full bar, which made no sense |
+| A bar's length always is the number next to it (km, hours, share), never a derived score | Owner | Same reason |
 | Week strip: a bar per session in the colour of its verdict, grey = not judged | Default | "Which day went wrong" is the question; the kind of session is a word below |
 | Five checks always visible | Owner rule kept | |
 | Alerts: *act now* open, *drifting* folded when there is something to act on. Replaces "closed by default" | Default, changes an owner rule | Issue #4 asks for what needs attention at a glance |

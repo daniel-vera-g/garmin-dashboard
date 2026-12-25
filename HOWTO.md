@@ -95,8 +95,7 @@ week is over, or once the target can no longer be reached (run days).
 ## Hard session: open or closed
 
 **Green = open, red = closed**, grey = a reading is missing. The five checks are next to
-it: a full green bar passes, a full amber bar passes but is on the low side, a red bar
-blocks and shows how far along it is (hours waited, recovery time still to run off).
+it, each with its value: green passes, amber passes but is on the low side, red blocks.
 
 Open only when all five checks pass: readiness not POOR; the last two nights solid;
 24 h since the last sub-T session within cap; 48 h since an over-cap session, a race

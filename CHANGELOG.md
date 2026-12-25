@@ -12,8 +12,8 @@ data, and every verdict is computed as before.
 
 ### Added
 - **Today** opens with the answer to "can I go hard today": green when open, red when
-  closed, with the earliest opening time. The five checks next to it are thin bars with
-  a short value, so you see which one blocks and how far off it is.
+  closed, with the earliest opening time. The five checks next to it show a
+  short value in green, amber or red, so you see which one blocks and why.
 - **This week as a strip**, Monday to Sunday: a bar per session in the colour of its
   verdict, the kind of session and the running km. The line above says what's left of
   the running target.

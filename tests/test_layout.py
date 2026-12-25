@@ -1,5 +1,5 @@
-"""What the pages promise a reader (docs/design.md, "Look and layout"): gauges and
-check bars agree with the verdicts, one alert per problem, no dead controls,
+"""What the pages promise a reader (docs/design.md, "Look and layout"): gauges
+agree with the verdicts, one alert per problem, no dead controls,
 nothing loaded from elsewhere. Built from the synthetic season in tests/demo.py.
 """
 import re
@@ -12,7 +12,7 @@ import build_dashboard as B
 import charts as C
 import metrics as M
 from tests import demo
-from tests.fixtures import MON, act, cfg, model, night, readiness, season, subt_session
+from tests.fixtures import MON, act, cfg, model, season
 
 
 def zone_of(zones, v):
@@ -46,33 +46,6 @@ class Zones(unittest.TestCase):
         for v in (-5, 500):
             left = float(re.search(r'needle" style="left:([\d.]+)%', C.gauge(v, M.cap_zones(3, "warn"), 0, 5))[1])
             self.assertTrue(0 <= left <= 100, left)
-
-
-class CheckBars(unittest.TestCase):
-    """Each check of the hard-session gate is a bar that is full once it passes."""
-
-    def gate(self, hours_later, *acts):
-        now = datetime.combine(MON + timedelta(days=2), time(8)) + timedelta(hours=hours_later)
-        nights = [night(MON + timedelta(days=i), "22:30", hours=8, score=85) for i in range(-3, 6)]
-        m = model(*acts, nights=nights, readiness=readiness(now.date(), level="HIGH", score=80, recovery_h=2))
-        return M.hard_session(m, cfg(), season(), now)
-
-    def test_a_bar_is_full_only_when_its_check_passes(self):
-        for h in (0, 6, 24, 60):
-            for c in self.gate(h, subt_session(1, [172, 173])).checks:
-                self.assertEqual(c.state == "ok", c.progress == 1.0, (h, c))
-
-    def test_a_waiting_bar_fills_up(self):
-        bar = lambda h: next(c for c in self.gate(h, subt_session(1, [172])).checks if "over-cap" in c.label).progress
-        self.assertLess(0, bar(0))
-        self.assertLess(bar(0), bar(10))
-        self.assertLess(bar(10), 1)
-
-    def test_no_data_is_not_a_position(self):
-        m = model(nights=[])
-        checks = M.hard_session(m, cfg(), season(), datetime.combine(MON, time(8))).checks
-        for c in checks:
-            self.assertEqual(c.state == "nodata", c.progress is None, c)
 
 
 class GroupedAlerts(unittest.TestCase):
@@ -163,7 +136,8 @@ class Pages(unittest.TestCase):
         checks = re.findall(r'<li class="chk c-(\w+)[^>]*>(.*?)</li>', self.pages["dashboard.html"], re.S)
         self.assertEqual(len(checks), 5)
         for status, body in checks:
-            self.assertRegex(body, r'class="c-v"[^>]*>(?:<span class="vh">[^<]+</span>)?[^<]+<', status)
+            self.assertRegex(body, r'class="c-v"[^>]*>[^<]+<', status)
+            self.assertNotIn("track", body)         # a bar here had a length nobody could read
 
     def test_no_icons(self):
         """Owner's choice: colour and plain words, no marks to look up."""

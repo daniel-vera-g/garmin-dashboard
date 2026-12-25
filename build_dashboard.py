@@ -149,8 +149,8 @@ CHECK_NAME = {"Two solid nights": "Last two nights", "since sub-T": "since thres
 
 
 def gate(hs: M.HardSession, ts: M.Today, now: datetime) -> str:
-    """Is a hard session fine today? The answer, when it changes, and the five checks:
-    each one a bar that is full and green when it passes."""
+    """Is a hard session fine today? The answer, when it changes, and the five checks,
+    each with its value in the colour of its verdict."""
     if hs.state == "closed":
         top = max((c for c in hs.checks if c.state == "fail" and c.opens), key=lambda c: c.opens, default=None)
         morning = bool(top and top.label in ("Readiness", "Two solid nights"))
@@ -169,8 +169,7 @@ def gate(hs: M.HardSession, ts: M.Today, now: datetime) -> str:
         tone = {"fail": "act", "nodata": "none"}.get(c.state) or (st if st in ("warn", "act") else "good")
         word = {"ok": "passes", "fail": "blocks", "nodata": "no data"}[c.state]
         rows += (f'<li class="chk c-{tone} st-{st}"{f" data-v={chr(34)}{key}{chr(34)}" if key else ""} data-tip="{escape(c.label)}\n{escape(c.detail)}">'
-                 f'<span class="c-l">{escape(name)}<span class="vh"> {word}</span></span><span class="c-v">{escape(c.brief or c.detail)}</span>'
-                 f'<span class="track" aria-hidden="true"><i class="fill" style="width:{(c.progress or 0) * 100:.0f}%"></i></span></li>')
+                 f'<span class="c-l">{escape(name)}<span class="vh"> {word}</span></span><span class="c-v">{escape(c.brief or c.detail)}</span></li>')
     word, tone = GATE[hs.state]
     return f"""<section class="head"><div class="in">
 <div class="head-t"><p class="over">Hard session today</p><h1 class="c-{tone}">{word}</h1><p class="lead">{lead}</p></div>

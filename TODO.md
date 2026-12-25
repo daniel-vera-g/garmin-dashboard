@@ -12,6 +12,7 @@ closed. Close it from the commit or PR (`Fixes #N`) and note it in `CHANGELOG.md
 | Area | Issue |
 |---|---|
 | Feature | #5 Execution rate: planned vs done workouts |
+| UI | Check the target ranges on the bars: how far under or over still counts as green or amber, and whether that is easy to see (no issue yet) |
 | Data quality | #6 Detect quality sessions run with manual laps |
 | Data quality | #7 Re-try empty activity details fetched while Garmin is still processing |
 | Data quality | #8 Pace-at-HR trend: temperature correction instead of excluding warm runs |
