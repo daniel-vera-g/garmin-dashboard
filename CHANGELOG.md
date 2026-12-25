@@ -5,6 +5,17 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 features, **patch** = fixes. The running version is shown in the dashboard header.
 How to release: [docs/releasing.md](docs/releasing.md).
 
+## [2.0.1] - 2026-12-25
+
+### Fixed
+- A coach update that marks a session as sub-T (`kind = "subt"`) was ignored when the reps
+  looked too slow or too fast, for example on a treadmill. Every recorded interval now
+  counts and is judged against the HR cap. A run without recorded intervals says so.
+
+### Changed
+- `./run.sh plan` gives its clone of the plan repo this repo's git author.
+- The plan repo's README template explains that `run_km` includes races.
+
 ## [2.0.0] - 2026-12-25
 
 The dashboard is online only, and the training plan lives in its own private repo that the
