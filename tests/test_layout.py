@@ -1,6 +1,6 @@
 """What the pages promise a reader (docs/design.md, "Look and layout"): gauges and
-check bars agree with the verdicts, one alert per problem, no dead controls on the hosted
-copy, nothing loaded from elsewhere. Built from the synthetic season in tests/demo.py.
+check bars agree with the verdicts, one alert per problem, no dead controls,
+nothing loaded from elsewhere. Built from the synthetic season in tests/demo.py.
 """
 import re
 import tempfile
@@ -116,9 +116,8 @@ class Pages(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         out = Path(cls.tmp.name)
         cls.cache, cls.config = demo.make(out)
-        build = lambda name, **kw: {p.name: p.read_text() for p in
-                                    B.build(cls.cache, out / name, config=cls.config, now=demo.NOW, **kw)}
-        cls.local, cls.hosted = build("local"), build("hosted", hosted=True)
+        cls.pages = {p.name: p.read_text() for p in
+                     B.build(cls.cache, out / "pages", config=cls.config, now=demo.NOW)}
 
     @classmethod
     def tearDownClass(cls):
@@ -126,33 +125,34 @@ class Pages(unittest.TestCase):
 
     def test_pages_load_nothing_from_elsewhere(self):
         """One file per page: no CDN, font, script or image request."""
-        for name, html in {**self.local, **{f"hosted {k}": v for k, v in self.hosted.items()}}.items():
+        for name, html in self.pages.items():
             self.assertIsNone(re.search(r'<(?:script|img|iframe|source)[^>]*\bsrc=|<link[^>]*rel="?stylesheet|@import|url\(\s*["\']?(?!data:)',
                                         html), name)
             for url in set(re.findall(r'https?://[^\s"\'<>)]+', html)):
                 self.assertRegex(url, r"^(https://connect\.garmin\.com/|http://www\.w3\.org/2000/svg)", name)
 
     def test_every_page_says_how_old_its_data_is(self):
-        for name, html in {**self.local, **self.hosted}.items():
+        for name, html in self.pages.items():
             stamp = re.search(r'<time id="syncedat" data-at="\d+"[^>]*>Data as of (.+?)</time>', html)
             self.assertIsNotNone(stamp, name)
             self.assertRegex(stamp[1].replace("&nbsp;", " "), r"^\w{3} \d\d \w{3}, \d\d:\d\d$")
 
-    def test_hosted_copy_has_no_dead_controls(self):
-        for name, html in self.hosted.items():
-            buttons = re.findall(r"<button[^>]*>", html)
-            self.assertTrue(all('class="al-v"' in b for b in buttons), f"{name}: {buttons}")
-        self.assertIn('id="syncbtn"', self.local["dashboard.html"])
+    def test_no_dead_controls(self):
+        """Every button on the static pages is one the page's own script handles."""
+        for name, html in self.pages.items():
+            for b in re.findall(r"<button[^>]*>", html):
+                ident = re.search(r'id="(\w+)"', b)
+                self.assertTrue('class="al-v"' in b or f"getElementById('{ident[1]}')" in html, f"{name}: {b}")
 
     def test_first_things_first(self):
         """Readiness, the week, what needs attention; the details come after."""
-        html = self.local["dashboard.html"]
+        html = self.pages["dashboard.html"]
         order = [html.index(s) for s in ("Hard session today", "km to go", "Needs attention", "All targets",
                                          "Sessions this week")]
         self.assertEqual(order, sorted(order))
 
     def test_season_shows_plan_done_and_races(self):
-        html = self.local["season.html"]
+        html = self.pages["season.html"]
         weeks = len(re.findall(r'<div class="wk[ "]', html))
         self.assertEqual(weeks, 37)                                     # 7 Jan to 22 Sep
         self.assertEqual(html.count('class="wk now'), 1)
@@ -160,14 +160,14 @@ class Pages(unittest.TestCase):
 
     def test_a_coloured_check_says_in_words_what_is_wrong(self):
         """Colour is never the only sign: each of the five checks has its value next to it."""
-        checks = re.findall(r'<li class="chk c-(\w+)[^>]*>(.*?)</li>', self.local["dashboard.html"], re.S)
+        checks = re.findall(r'<li class="chk c-(\w+)[^>]*>(.*?)</li>', self.pages["dashboard.html"], re.S)
         self.assertEqual(len(checks), 5)
         for status, body in checks:
             self.assertRegex(body, r'class="c-v"[^>]*>(?:<span class="vh">[^<]+</span>)?[^<]+<', status)
 
     def test_no_icons(self):
         """Owner's choice: colour and plain words, no marks to look up."""
-        for name, html in self.local.items():
+        for name, html in self.pages.items():
             self.assertNotRegex(html, r'class="(?:ic|moon)\b', name)
 
     def test_names_from_garmin_and_the_plan_are_escaped(self):
@@ -185,8 +185,8 @@ class Pages(unittest.TestCase):
             page = B.build(cache, Path(d) / "o", config=conf, now=demo.NOW)[0].read_text()
         self.assertIn('data-gate="open"', page)
         self.assertRegex(page, r'<h1 class="c-good">Open')
-        self.assertIn('data-gate="closed"', self.local["dashboard.html"])
-        self.assertRegex(self.local["dashboard.html"], r'<h1 class="c-act">Closed')
+        self.assertIn('data-gate="closed"', self.pages["dashboard.html"])
+        self.assertRegex(self.pages["dashboard.html"], r'<h1 class="c-act">Closed')
 
     def test_an_empty_cache_still_builds(self):
         with tempfile.TemporaryDirectory() as d:

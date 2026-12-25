@@ -1,16 +1,13 @@
 # Dashboard configuration - the one place for every personal value.
 #
-# Copy to private/config.toml and fill in your own values:
+# This file is the template for config.toml in your private plan repo:
 #     mkdir -p private && cp config.example.toml private/config.toml
-# private/ is gitignored (config, personal notes, backups). Every value here is a
-# neutral placeholder - none of them is a recommendation. Missing keys fall back
-# to the same defaults (settings.DEFAULTS).
+# fill in your own values, then ./run.sh setup-plan creates the repo from it
+# (docs/coach-updates.md). Every value here is a neutral placeholder - none of them is
+# a recommendation. Missing keys fall back to the same defaults (settings.DEFAULTS).
 
 # ---------------------------------------------------------------- app
 [app]
-host = "127.0.0.1"          # loopback only (127.0.0.1, localhost, ::1) - the server refuses anything else
-port = 8765
-auto_sync_hours = 6         # sync on page open when the data is older; 0 = never
 carryover_days = 2          # Mon(+Tue): last week's missed targets stay in the alerts
 
 [sync]
@@ -148,7 +145,8 @@ discipline_distance = "Keep rides under {max_km:.0f} km"
 
 # ---------------------------------------------------------------- season plan
 # Week 1 starts on week1_start (a Monday); weeks are numbered from there.
-# Weekly targets and the FTP can also be updated from the dashboard's Coach popup.
+# Weekly targets, sessions, races, caps and the FTP can also be changed by a coach
+# update in updates/, which wins over this file.
 [season]
 week1_start = 2030-01-07
 phase_short = { recovery = "Rec", taper = "Tpr" }   # labels when a phase segment is narrow

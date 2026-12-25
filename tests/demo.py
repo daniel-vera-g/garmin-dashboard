@@ -1,6 +1,6 @@
 """A synthetic season to look at: a made-up runner, plan and cache.
 
-    python -m tests.demo OUT_DIR [--hosted] [--open]
+    python -m tests.demo OUT_DIR [--open]
 
 Writes OUT_DIR/cache, OUT_DIR/config.toml and the built pages. Used for screenshots
 and for checking the layout; nothing in it is anybody's data. --open makes last night
@@ -287,11 +287,12 @@ def main() -> int:
     import build_dashboard as B
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("out", type=Path)
-    ap.add_argument("--hosted", action="store_true")
     ap.add_argument("--open", action="store_true", help="a day on which a hard session is fine")
     args = ap.parse_args()
     cache, conf = make(args.out, args.open)
-    for p in B.build(cache, args.out, config=conf, now=NOW, hosted=args.hosted):
+    for p in B.build(cache, args.out, config=conf, now=NOW, repo="me/training-plan",
+                     report={"as_of": "2030-05-13", "updates": 3, "misnamed": [],
+                             "last": {"date": "2030-05-13", "changes": 4, "problems": []}}):
         print(p)
     return 0
 

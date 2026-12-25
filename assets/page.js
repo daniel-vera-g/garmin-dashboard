@@ -55,7 +55,7 @@
   var base=t.textContent;
   function age(){
     var min=Math.floor((Date.now()/1000-at)/60);
-    if(min<0||t.classList.contains('failed'))return;
+    if(min<0)return;
     var s=min<1?'just now':min<60?min+' min ago':min<2880?Math.floor(min/60)+' h ago':Math.floor(min/1440)+' days ago';
     t.textContent=base+' ('+s+')';
     t.classList.toggle('stale',min>=1440);
@@ -96,16 +96,12 @@
   store();render();
 })();
 
-// The Coach popup: copy the prompt, check the answer, apply it.
+// The Coach popup: what's missing and the prompt to copy.
 (function(){
   var dlg=document.getElementById('coachdlg'),btn=document.getElementById('coachbtn');
   if(!dlg||!btn)return;
   var data=JSON.parse(document.getElementById('coachdata').textContent);
-  var served=location.protocol==='http:'||location.protocol==='https:';
-  var ans=document.getElementById('coachans'),out=document.getElementById('coachout'),
-      chk=document.getElementById('coachchk'),app=document.getElementById('coachapply');
   document.getElementById('coachprompt').value=data.prompt;
-  if(!served)document.getElementById('coachpaste').hidden=true;
   function open(){ if(typeof dlg.showModal==='function')dlg.showModal(); else dlg.setAttribute('open',''); }
   btn.addEventListener('click',open);
   document.getElementById('coachclose').addEventListener('click',function(){dlg.close();});
@@ -118,53 +114,4 @@
     if(navigator.clipboard){navigator.clipboard.writeText(t.value).then(done,function(){t.select();document.execCommand('copy');done();});}
     else{t.select();document.execCommand('copy');done();}
   });
-  function esc(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML;}
-  function show(r,applied){
-    var h='';
-    if(!r.ok)h+='<p class="t-act">'+esc(r.error||'failed')+'</p>';
-    else if(!r.changes.length)h+='<p>Nothing to change: the dashboard already has these values.</p>';
-    else h+='<p>'+(applied?'Saved:':'This will change:')+'</p><ul>'+r.changes.map(function(c){return '<li>'+esc(c)+'</li>';}).join('')+'</ul>';
-    if(r.warnings&&r.warnings.length)h+='<p class="t-warn">Not taken over:</p><ul>'+r.warnings.map(function(c){return '<li>'+esc(c)+'</li>';}).join('')+'</ul>';
-    if(r.notes)h+='<p>Notes from the coach'+(applied?' (saved to private/notes/coach/)':'')+':</p><pre class="cnotes">'+esc(r.notes)+'</pre>';
-    out.innerHTML=h;
-  }
-  function post(mode){
-    return fetch('/api/coach/'+mode,{method:'POST',headers:{'X-Sync':'1','Content-Type':'application/json'},
-      body:JSON.stringify({text:ans.value})}).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();});
-  }
-  ans.addEventListener('input',function(){app.disabled=true;});
-  chk.addEventListener('click',function(){
-    chk.disabled=true;out.innerHTML='<p>Checking…</p>';
-    post('preview').then(function(r){show(r,false);app.disabled=!(r.ok&&r.changes.length);})
-      .catch(function(e){out.innerHTML='<p class="t-act">Could not reach serve.py ('+esc(String(e.message))+')</p>';})
-      .then(function(){chk.disabled=false;});
-  });
-  app.addEventListener('click',function(){
-    app.disabled=true;chk.disabled=true;out.innerHTML='<p>Saving and rebuilding…</p>';
-    post('apply').then(function(r){show(r,true);if(r.ok&&r.changes.length){setTimeout(function(){location.reload();},1800);}})
-      .catch(function(e){out.innerHTML='<p class="t-act">Could not reach serve.py ('+esc(String(e.message))+')</p>';})
-      .then(function(){chk.disabled=false;});
-  });
-})();
-
-// Sync through the local server; not on the hosted copy or a page opened as a file.
-(function(){
-  if(location.protocol!=='http:'&&location.protocol!=='https:')return;
-  if(document.body.getAttribute('data-hosted')==='1')return;     // hosted copy: synced by the scheduled job
-  var AUTO=parseFloat(document.body.getAttribute('data-auto-sync')||'0');
-  var btn=document.getElementById('syncbtn'),at=document.getElementById('syncedat');
-  btn.hidden=false;
-  function busy(on){btn.disabled=on;btn.innerHTML=on?'<span class="spin"></span>Syncing…':'Sync';}
-  function fail(m){busy(false);at.className='failed';at.textContent='Sync failed: '+m;}
-  function poll(){fetch('/api/status').then(function(r){return r.json();}).then(function(s){
-    if(s.running){setTimeout(poll,1500);return;} if(s.error){fail(s.error);return;} location.reload();
-  }).catch(function(){fail('lost contact with serve.py');});}
-  function sync(){busy(true);fetch('/api/sync',{method:'POST',headers:{'X-Sync':'1'}})
-    .then(function(r){if(!r.ok)throw new Error(r.status);setTimeout(poll,1500);})
-    .catch(function(){fail('could not reach serve.py');});}
-  btn.addEventListener('click',sync);
-  fetch('/api/status').then(function(r){return r.json();}).then(function(s){
-    if(s.running){busy(true);setTimeout(poll,1500);}
-    else if(AUTO>0&&s.age_seconds!==null&&s.age_seconds>AUTO*3600){sync();}
-  }).catch(function(){});
 })();

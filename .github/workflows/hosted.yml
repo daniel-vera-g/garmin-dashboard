@@ -2,12 +2,14 @@
 # Off unless the repository variable HOSTED_ENABLED is "true" (see docs/hosting.md).
 #
 # Privacy rules for this public repo:
-# - personal config and Garmin tokens come from secrets, never from the repo;
+# - the config and training plan come from a private repo, read with a read-only deploy key
+#   (its name, file names and commit messages stay out of the log too);
+# - Garmin tokens come from a secret, never from the repo;
 # - the Garmin cache between runs is stored ENCRYPTED (actions cache is readable by
 #   workflows of pull requests, logs are public); only the two openssl steps see the key;
-# - sync and deploy output is not printed - only a failure category;
+# - plan, sync, build and deploy output is not printed - only counts or a failure category;
 # - pages go straight to Cloudflare (no GitHub Pages, no downloadable artifact) and
-#   are built with --hosted: no Coach data, no Sync.
+#   leave out the coach's notes on sessions.
 # Third-party actions are pinned by commit.
 name: Hosted dashboard
 
@@ -48,17 +50,33 @@ jobs:
           key: hosted-state-${{ github.run_id }}
           restore-keys: hosted-state-
 
-      - name: Config and Garmin tokens
+      - name: Fetch the plan and apply the coach updates
         env:
-          DASHBOARD_CONFIG_TOML: ${{ secrets.DASHBOARD_CONFIG_TOML }}
-          GARMIN_TOKENSTORE_TGZ_B64: ${{ secrets.GARMIN_TOKENSTORE_TGZ_B64 }}
+          PLAN_REPO: ${{ secrets.PLAN_REPO }}
+          PLAN_DEPLOY_KEY: ${{ secrets.PLAN_DEPLOY_KEY }}
         run: |
           umask 077
-          for v in DASHBOARD_CONFIG_TOML GARMIN_TOKENSTORE_TGZ_B64; do
+          for v in PLAN_REPO PLAN_DEPLOY_KEY; do
             [ -n "${!v}" ] || { echo "missing secret $v"; exit 1; }
           done
           mkdir -p private
-          printf '%s\n' "$DASHBOARD_CONFIG_TOML" > private/config.toml
+          KEY="$RUNNER_TEMP/plan_key"; HOSTS="$RUNNER_TEMP/plan_hosts"
+          printf '%s\n' "$PLAN_DEPLOY_KEY" > "$KEY"
+          # GitHub's published host key (api.github.com/meta)
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$HOSTS"
+          rc=0
+          GIT_SSH_COMMAND="ssh -i $KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOSTS" \
+            git clone -q --depth 1 "git@github.com:$PLAN_REPO.git" private/plan > /dev/null 2>&1 || rc=$?
+          rm -f "$KEY"
+          [ "$rc" = 0 ] || { echo "plan failed: can't read the plan repo (secrets PLAN_REPO, PLAN_DEPLOY_KEY)"; exit 1; }
+          python coach.py replay private/plan 2> /dev/null
+
+      - name: Garmin tokens
+        env:
+          GARMIN_TOKENSTORE_TGZ_B64: ${{ secrets.GARMIN_TOKENSTORE_TGZ_B64 }}
+        run: |
+          umask 077
+          [ -n "$GARMIN_TOKENSTORE_TGZ_B64" ] || { echo "missing secret GARMIN_TOKENSTORE_TGZ_B64"; exit 1; }
           # the tokenstore path the config names ([sync] tokenstore)
           TOKENS="$(python -c 'import settings, pathlib; print(pathlib.Path(settings.load_athlete()["sync"]["tokenstore"]).expanduser())')"
           echo "TOKENS=$TOKENS" >> "$GITHUB_ENV"
@@ -78,7 +96,7 @@ jobs:
           if openssl enc -d -aes-256-cbc -pbkdf2 -pass env:CACHE_KEY -in state.enc | tar -xz -C state; then
             mkdir -p data && rm -rf data/cache && { [ -d state/cache ] && mv state/cache data/cache || true; }
             # tokens refreshed by an earlier run win - unless new ones were uploaded since
-            # (./run.sh login + ./run.sh hosted-secrets after they expired)
+            # (./run.sh login after they expired)
             if [ -d state/tokens ] && [ "$(cat state/secret-tokens.sha 2>/dev/null)" = "$(cat secret-tokens.sha)" ]; then
               cp -a state/tokens/. "$TOKENS"/
             fi
@@ -94,14 +112,16 @@ jobs:
           rc=$?
           case $rc in
             0) echo "sync ok" ;;
-            3) echo "sync failed: Garmin login - run ./run.sh login, then ./run.sh hosted-secrets"; exit 1 ;;
+            3) echo "sync failed: Garmin login - run ./run.sh login"; exit 1 ;;
             4) echo "sync failed: Garmin returned no data (outage or rate limit) - retried next run"; exit 1 ;;
             *) echo "sync failed: exit $rc"; exit 1 ;;
           esac
 
-      - name: Build hosted pages
+      - name: Build pages (output withheld)
+        env:
+          PLAN_REPO: ${{ secrets.PLAN_REPO }}      # named in the coach prompt
         run: |
-          python build_dashboard.py --hosted --out public > /dev/null
+          python build_dashboard.py --out public > /dev/null 2>&1 || { echo "build failed"; exit 1; }
           printf '/*\n  X-Robots-Tag: noindex, nofollow\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n' > public/_headers
           printf '/  /dashboard  302\n' > public/_redirects   # the build has no index.html
 

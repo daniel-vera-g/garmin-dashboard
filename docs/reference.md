@@ -39,22 +39,21 @@ Working knowledge that isn't obvious from the code.
 
 ## Dev workflow
 
-- Larger changes: work on a branch in a worktree (`.worktrees/<name>`, excluded via
-  `.git/info/exclude`, `.venv` symlinked) so the live service on :8765 keeps running.
-- Preview a worktree build on another port: `serve.py --no-browser --port 8766`.
+- Larger changes: work on a branch in a worktree.
+- Look at the pages before releasing: `./run.sh preview` builds them from your own data into
+  `data/preview/`. In a worktree, link `.venv`, `data` and `private` from the main checkout
+  for as long as you need them; don't commit the links.
 - Look at a design change without real data: `python -m tests.demo OUT_DIR` builds the
-  pages from a made-up season (`--open` for an open gate, `--hosted` for the hosted
-  copy). Screenshots for a PR come from there, never from the live dashboard.
+  pages from a made-up season (`--open` for an open gate). Screenshots for a PR come from
+  there, never from the live dashboard.
 - Before every commit: `./run.sh test` and a grep of staged files for personal values.
-- After changing `serve.py`: nothing to do — the login agent
-  (`DASHBOARD_RESTART_ON_CHANGE=1`) exits within ~5 s and launchd starts the new code.
-  Changing `run.sh`'s plist still needs `./run.sh install`.
+- After a release, start the job once and check its log and the page.
 - Build profile: full build ~200 ms, ~75 % is reading the cache.
 
-## Coach prompts
+## First season import
 
-Plan values come from a coaching session. Routine updates go through the dashboard's
-Coach popup ([coach-updates.md](coach-updates.md)). For a first season import, ask the
+Later changes arrive as coach updates ([coach-updates.md](coach-updates.md)). For the first
+import into `config.toml`, ask the
 coach for exactly one `tomllib`-parseable block with `[season] week1_start`, `[[race]]`
 (date, name, short, priority A/B/C, sport), `[[phase]]` (name, start, end, optional
 run_km / threshold [lo, hi], recovery) and `[[week]]` overrides (n, run_km, threshold),

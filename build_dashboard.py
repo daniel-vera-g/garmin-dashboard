@@ -15,6 +15,7 @@ import argparse
 import dataclasses
 import hashlib
 import json
+import os
 import statistics
 from datetime import date, datetime, timedelta
 from html import escape
@@ -472,7 +473,7 @@ def session_detail(s: M.Session, cfg: dict) -> tuple[str, str]:
             bits.append('<span class="dim">No weather data.</span>')
     for note in s.notes:
         bits.append(f'<span class="dim">{escape(note)}.</span>')
-    if s.coach or s.accepted:           # the note is empty on the hosted copy
+    if s.coach or s.accepted:           # build() leaves the note out of the pages
         text = " ".join(t for t in (f"{escape(s.coach)}." if s.coach else "",
                                     "Verdict accepted." if s.accepted else "") if t)
         bits.insert(0, f'<b>Coach:</b> {text}')
@@ -571,14 +572,14 @@ def trends(m: Model, cfg: dict, season: S.Season, now: datetime, summ: list[M.We
 </div></div></section>"""
 
 
-def home(m: Model, cfg: dict, season: S.Season, now: datetime,
-         ts: M.Today | None = None, hs: M.HardSession | None = None) -> str:
+def home(m: Model, cfg: dict, season: S.Season, now: datetime, ts: M.Today | None = None,
+         hs: M.HardSession | None = None, extra_alerts: list[M.Alert] | None = None) -> str:
     # computed once and shared: the week summaries feed the week, the alerts and the trends
     summ = last_weeks(m, cfg, season, now)
     w, previous = summ[-1], summ[-2]
     ts = ts or M.today_state(m, cfg, now)
     hs = hs or M.hard_session(m, cfg, season, now, ts)
-    rows = M.alerts(w, m, cfg, now, ts)
+    rows = (extra_alerts or []) + M.alerts(w, m, cfg, now, ts)
     if now.date().weekday() < cfg["app"]["carryover_days"]:
         # last week's missed targets stay visible for the first days of the new week
         rows += M.carryover_alerts(previous, cfg, f"Last week ({week_label(season, previous.start)})")
@@ -874,35 +875,61 @@ def health_page(m: Model, cfg: dict, now: datetime) -> str:
 # --------------------------------------------------------------------------
 # page shell
 # --------------------------------------------------------------------------
-def coach_dialog(nd: coach.Needs, prompt_text: str) -> tuple[str, str]:
-    """The Coach button and its popup: the prompt to send, and a box for the answer."""
+def fmt_day(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d.day} {d:%b}"
+
+
+def plan_problems(report: dict | None) -> tuple[str, list[str]]:
+    """What the last plan update didn't deliver: (which update, the reasons)."""
+    last = (report or {}).get("last") or {}
+    return (f"Coach update {fmt_day(last['date'])}" if last else "Plan repo",
+            last.get("problems", []) + (report or {}).get("misnamed", []))
+
+
+def plan_alerts(report: dict | None) -> list[M.Alert]:
+    who, problems = plan_problems(report)
+    if not problems:
+        return []
+    more = f" (+{len(problems) - 1} more, see Coach)" if len(problems) > 1 else ""
+    return [M.Alert("warn", f"{who} not fully taken over: {problems[0]}{more}",
+                    "Ask the coach to save a corrected update", "plan")]
+
+
+def coach_dialog(nd: coach.Needs, prompt_text: str, report: dict | None) -> tuple[str, str]:
+    """The Coach button and its popup: what's missing, how the last update went, and
+    the prompt to send. The coach saves the answer to the plan repo itself."""
     n = nd.open_items
     badge = f' <span class="badge" title="{n} values missing">{n}</span>' if n else ""
-    button = f'<button id="coachbtn" class="btn" title="Update the plan from your coach">Coach{badge}</button>'
+    button = f'<button id="coachbtn" class="btn" title="Update the plan with your coach">Coach{badge}</button>'
     rows = "".join(
         f'<li class="{"miss" if w.missing else ""}">Wk{w.n} · {w.start:%d %b}: '
         + (f"missing {' and '.join(w.missing)}" if w.missing else "complete") + "</li>"
         for w in nd.weeks)
     if nd.ftp_missing:
         rows += '<li class="miss">Bike FTP: missing</li>'
+    last = (report or {}).get("last")
+    status = ""
+    if last:
+        n_ch = last["changes"]
+        status = f'<p>Last update: {fmt_day(last["date"])}, {n_ch} value{"" if n_ch == 1 else "s"} changed.</p>'
+    problems = plan_problems(report)[1]
+    if problems:
+        status += ('<p class="t-warn">Not taken over:</p><ul>'
+                   + "".join(f"<li>{escape(p)}</li>" for p in problems) + "</ul>")
     signature = ";".join(f"{w.n}:{','.join(w.missing)}" for w in nd.weeks) + (";ftp" if nd.ftp_missing else "")
     data = json.dumps({"prompt": prompt_text, "urgent": nd.urgent, "today": nd.today.isoformat(),
                        "signature": signature}).replace("</", "<\\/")
     dialog = f"""<dialog id="coachdlg" class="coach">
-<button class="btn x" id="coachclose" type="button">Close</button>
+<button class="btn x" id="coachclose" aria-label="Close">Close</button>
 <h2>Coach update</h2>
 <p>Garmin can't tell the dashboard your plan. These targets come from your coach:</p>
 <ul class="needs">{rows}</ul>
-<h3>1 · Send this to your coach</h3>
-<textarea id="coachprompt" rows="9" readonly></textarea>
+{status}
+<h3>Send this to your coach</h3>
+<textarea id="coachprompt" rows="12" readonly></textarea>
 <div class="row"><button class="btn" id="coachcopy">Copy prompt</button></div>
-<div id="coachpaste">
-<h3>2 · Paste the coach's answer</h3>
-<p>Paste the whole reply. The TOML block updates weekly targets, session verdicts, caps, tolerances, races and the FTP; the coach's notes around it are shown and saved with the update.</p>
-<textarea id="coachans" rows="8" placeholder="Paste the reply here"></textarea>
-<div class="row"><button class="btn" id="coachchk">Check</button><button class="btn" id="coachapply" disabled>Apply</button></div>
-<div id="coachout"></div>
-</div>
+<p>The coach saves the update to the plan repo. It shows here after the next refresh (every 3 hours).</p>
 </dialog><script type="application/json" id="coachdata">{data}</script>"""
     return button, dialog
 
@@ -911,8 +938,8 @@ def asset(name: str) -> str:
     return (ASSETS / name).read_text()
 
 
-def shell(title: str, active: str, context: tuple[str, str], synced: datetime | None, body: str, auto_sync: float,
-          coach_ui: tuple[str, str] = ("", ""), hosted: bool = False, gate_state: str = "nodata") -> str:
+def shell(title: str, active: str, context: tuple[str, str], synced: datetime | None, body: str,
+          coach_ui: tuple[str, str] = ("", ""), gate_state: str = "nodata", plan: str = "") -> str:
     nav = "".join(f'<a href="{href}"{" class=on aria-current=page" if key == active else ""}>{name}</a>' for key, name, href in NAV)
     # always with the day: a phone may show a page that was loaded yesterday
     asof = (f'<time id="syncedat" data-at="{synced.timestamp():.0f}" datetime="{synced.isoformat()}">Data as of {synced:%a&nbsp;%d&nbsp;%b, %H:%M}</time>'
@@ -924,14 +951,14 @@ def shell(title: str, active: str, context: tuple[str, str], synced: datetime | 
            f"%3Cpath d='M7 25V15M16 25V7M25 25V12' stroke='%23{tone}' stroke-width='5'/%3E%3C/svg%3E")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{'<meta name="robots" content="noindex,nofollow">' if hosted else ""}
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#fff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0b0c0d" media="(prefers-color-scheme:dark)"><link rel="icon" href="data:image/svg+xml,{svg}">
 <title>{escape(title)}</title><style>{asset("page.css")}</style><script>{asset("keep.js")}</script></head>
-<body data-gate="{gate_state}" data-auto-sync="{auto_sync:g}" data-hosted="{1 if hosted else 0}">
+<body data-gate="{gate_state}">
 <header class="top"><div class="in"><p class="ctx"><b>{context[0]}</b><span>{context[1]}</span></p><nav>{nav}</nav>
-<div class="act">{asof}{coach_ui[0]}{"" if hosted else '<button id="syncbtn" class="btn" type="button" hidden>Sync</button>'}</div></div></header>
+<div class="act">{asof}{coach_ui[0]}</div></div></header>
 {body}
-<footer class="in"><p class="legend">{legend}</p><p>{"Hosted copy, read only. " if hosted else ""}v{version()}</p></footer>
+<footer class="in"><p class="legend">{legend}</p><p>{plan}v{version()}</p></footer>
 {coach_ui[1]}<div id="tip" role="status"></div><script>{asset("page.js")}</script></body></html>
 """
 
@@ -948,26 +975,25 @@ def header_context(season: S.Season, now: datetime) -> tuple[str, str]:
     return f"Week {n}" if n else f"Week of {wk:%d %b}", " · ".join(rest)
 
 
-def build(cache: Path, out: Path, config: Path | None = None,
-          now: datetime | None = None, hosted: bool = False) -> list[Path]:
-    """hosted=True renders the copy for the hosted site: no Sync button, no Coach
-    popup and none of its data (prompt, caps, coach notes) in the page - those only
-    work against the local server anyway - and a noindex tag."""
+def build(cache: Path, out: Path, config: Path | None = None, now: datetime | None = None,
+          report: dict | None = None, repo: str = "") -> list[Path]:
+    """report: what coach.replay() took over from the plan repo; repo: its name, for
+    the prompt."""
     now = now or datetime.now()
     cfg = S.load_athlete(config)
     season = S.load_season(config)
-    if hosted:          # coach notes on sessions stay local; the verdicts still apply
-        season.sessions = [dataclasses.replace(o, note="") for o in season.sessions]
+    # the coach's notes on sessions stay in the plan repo; the verdicts still apply
+    season.sessions = [dataclasses.replace(o, note="") for o in season.sessions]
     m = load_model(cache)
-    auto = 0.0 if hosted else float(cfg["app"]["auto_sync_hours"])
     ctx = header_context(season, now)
-    cu = ("", "") if hosted else coach_dialog(coach.needs(season, cfg, now.date(), cfg["coach"]["ahead_weeks"]),
-                                              coach.prompt(season, cfg, now.date(), m))
+    plan = f"plan {fmt_day(report['as_of'])} · " if (report or {}).get("as_of") else ""
+    cu = coach_dialog(coach.needs(season, cfg, now.date(), cfg["coach"]["ahead_weeks"]),
+                      coach.prompt(season, cfg, now.date(), m, repo), report)
     ts = M.today_state(m, cfg, now)
     hs = M.hard_session(m, cfg, season, now, ts)
-    page = lambda title, key, body: shell(title, key, ctx, m.synced_at, body, auto, cu, hosted, hs.state)
+    page = lambda title, key, body: shell(title, key, ctx, m.synced_at, body, cu, hs.state, plan)
     pages = {
-        "dashboard.html": page("Today", "home", home(m, cfg, season, now, ts, hs)),
+        "dashboard.html": page("Today", "home", home(m, cfg, season, now, ts, hs, plan_alerts(report))),
         "season.html": page("Season", "season", season_page(m, cfg, season, now)),
         "health.html": page("Health", "health", health_page(m, cfg, now)),
     }
@@ -982,11 +1008,13 @@ def build(cache: Path, out: Path, config: Path | None = None,
 def main() -> int:
     ap = argparse.ArgumentParser(description="Render the dashboard pages.")
     ap.add_argument("--cache", type=Path, default=ROOT / "data" / "cache")
-    ap.add_argument("--out", type=Path, default=ROOT)
-    ap.add_argument("--hosted", action="store_true",
-                    help="render the hosted copy: no Sync, no Coach popup or its data, noindex")
+    ap.add_argument("--out", type=Path, default=ROOT / "data" / "preview")
     args = ap.parse_args()
-    for p in build(args.cache, args.out, hosted=args.hosted):
+    try:
+        report = json.loads(coach.REPORT.read_text())
+    except (OSError, ValueError):
+        report = None
+    for p in build(args.cache, args.out, report=report, repo=os.environ.get("PLAN_REPO", "")):
         print(f"Built {p.name:16s} {p.stat().st_size / 1024:5.0f} KB")
     return 0
 

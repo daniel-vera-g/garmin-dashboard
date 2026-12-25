@@ -2,8 +2,9 @@
 
 private/config.toml (gitignored, like everything in private/) holds every personal
 value: HR caps and thresholds, FTP, the season plan (races, phases, weekly
-targets), app settings and the alert texts. config.example.toml is the committed
-template with neutral placeholders. DASHBOARD_CONFIG=<path> points elsewhere.
+targets), app settings and the alert texts. It is generated from the private plan
+repo (coach.py replay): edit it there. config.example.toml is the committed template
+with neutral placeholders. DASHBOARD_CONFIG=<path> points elsewhere.
 
 Every number and text the dashboard judges with comes from here, so the code
 holds no personal values and a coach changing a cap edits the config, not code.
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).parent
-PRIVATE = ROOT / "private"                  # gitignored: config, notes, backups
+PRIVATE = ROOT / "private"                  # gitignored: generated config, plan repo clone, notes
 SEASON_KEYS = ("season", "race", "phase", "week", "session")
 SESSION_KINDS = ("speed", "subt", "race", "test")       # what a [[session]] override may reclassify to
 
@@ -33,9 +34,6 @@ def config_path() -> Path:
 # these; a missing file means the dashboard runs entirely on defaults.
 DEFAULTS: dict[str, Any] = {
     "app": {
-        "host": "127.0.0.1",
-        "port": 8765,
-        "auto_sync_hours": 6,       # sync on page open when the data is older; 0 = never
         "carryover_days": 2,        # Mon(+Tue): last week's missed targets stay in the alerts
     },
     "sync": {

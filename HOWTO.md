@@ -2,42 +2,38 @@
 
 ## Every day
 
-Open **http://127.0.0.1:8765** (bookmark it). The service starts by itself at login.
-If the data is more than 6 hours old the page syncs on its own; otherwise press
-**Sync**. A sync takes a few seconds and the page reloads.
+Open your dashboard address (bookmark it) and sign in with GitHub. It refreshes every 3
+hours; the header shows when Garmin was last read, the bottom of the page which date the
+plan is from. To refresh now:
+
+```bash
+gh workflow run hosted.yml
+```
 
 ## When something's wrong
 
 | What you see | What to do |
 |---|---|
-| Page won't load | `./run.sh status` - if *not installed*, run `./run.sh install` |
-| "Sync failed: ..." in the header | Usually expired tokens: `./run.sh login` |
-| No Sync button | You opened the `.html` file directly - use the bookmark |
-| "no target" everywhere | the config has no phases or weekly targets - use **Coach** (below) |
+| "Data as of" is many hours old | Look at the job: `gh run list --workflow hosted.yml`. The log says why ([docs/hosting.md](docs/hosting.md)) |
+| `sync failed: Garmin login` in the log | `./run.sh login` |
+| "no target" everywhere | The config has no phases or weekly targets - use **Coach** (below) |
+| "Coach update … not fully taken over" | Ask the coach to save a corrected update |
 | A quality session shows as "Easy" | It wasn't run as a structured workout or with the watch's Intervals feature - see below |
-| Want to see what happened | `tail -20 data/serve.log` |
 
-`data/cache/` is only a cache. Delete it and the next sync rebuilds it.
+## Updating the plan with your coach
 
-## Updating the plan from your coach
+Garmin can't give the dashboard your plan, so it lives in a private GitHub repo that your
+coach can write to. When you agree a change in the chat, the coach saves it there and the
+page follows at its next refresh. This also works from your phone.
 
-Garmin can't give the dashboard your plan, so the weekly run km, the threshold-km
-band and the bike FTP come from your coach. The **Coach** button in the header (the
-badge counts missing values) opens a popup:
+The **Coach** button in the header (the badge counts missing values) shows what is missing
+and how the last update went. **Copy prompt** gives you a message for the coach with the
+last two weeks of sessions and their verdicts, so it can reclassify a planned change or
+accept a verdict. The popup opens by itself, once a day, while this week or next is missing
+a target.
 
-1. **Copy prompt** and send it to your coaching session. It lists the dashboard's
-   current targets for this week and the next four, so the coach can confirm,
-   correct or fill them in.
-2. Paste the whole reply into the box and press **Check**. You see exactly what would
-   change, and what was not taken over.
-3. **Apply** writes `private/config.toml` (a backup goes to `private/backups/`),
-   rebuilds the pages and reloads.
-
-The prompt asks for everything at once: targets for the coming weeks, the coach's view
-on recent sessions the dashboard flagged (a planned fast session can be reclassified,
-a verdict that's fine can be accepted), all caps and tolerances, races, and anything
-else relevant. The popup opens by itself, once a day, while this week or next is missing
-a target. Phases and gym targets are still edited by hand (or ask Claude).
+To undo an update, delete its file in the plan repo. Setup and format:
+[docs/coach-updates.md](docs/coach-updates.md).
 
 ## Alerts
 
@@ -50,23 +46,24 @@ opened sections are kept in this browser.
 
 ## Version
 
-The bottom of every page shows the running version (e.g. `v1.4.0`); what changed in each
+The bottom of every page shows the running version (e.g. `v2.1.0`); what changed in each
 version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Common changes
 
-All in `private/config.toml` ([docs/configuration.md](docs/configuration.md)):
+Ask the coach, or add a file to `updates/` in the plan repo yourself
+([format](docs/plan-repo-readme.md)):
 
-| You want | Edit |
+| You want | Write |
 |---|---|
-| Next weeks' run km / threshold band | **Coach** button, or a `[[phase]]` / `[[week]]` override |
+| Next weeks' run km / threshold band | a `[[week]]` entry |
 | Add a race | a `[[race]]`; `priority = "A"` for the header countdown |
-| Change a cap or threshold | its section, e.g. `[easy] hr_cap_bpm` |
-| Bike threshold minutes | `ftp_w` under `[bike]` (or the Coach popup) |
+| Change a cap or threshold | its section, e.g. `[easy]` with `hr_cap_bpm` |
+| Bike threshold minutes | `ftp_w` under `[bike]` |
 | Your coach's wording for an alert | `[alerts]` |
-| Never auto-sync | `[app] auto_sync_hours = 0` |
 
-Changes show up on the next sync, or instantly with `./run.sh build`.
+Phases and gym targets are edited in the plan repo's `config.toml`
+([docs/configuration.md](docs/configuration.md)).
 
 ---
 
@@ -107,8 +104,8 @@ or a test; Garmin's recovery time at or under 24 h. When closed it names what fa
 and the **earliest** it can open - a lower bound, since sleep and readiness can't be
 predicted.
 
-Readiness and recovery time come from Garmin's **latest** reading, refreshed at
-every sync - they drop after every workout, so the dashboard matches the Garmin app.
+Readiness and recovery time come from Garmin's **latest** reading at the last refresh.
+They drop after every workout, so the Garmin app can be ahead by up to 3 hours.
 Values from the night (sleep, HRV, sleep history) don't change during the day.
 
 ## Threshold km - the hero number

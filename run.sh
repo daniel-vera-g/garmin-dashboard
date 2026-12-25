@@ -1,119 +1,84 @@
 #!/usr/bin/env bash
-# Garmin health dashboard.
-#   ./run.sh            start the server in this terminal and open the dashboard
-#   ./run.sh install    run it in the background at every login (recommended)
-#   ./run.sh uninstall  stop that and remove it
-#   ./run.sh status     is the background service running?
-#   ./run.sh sync       one-shot sync + rebuild, no server
-#   ./run.sh build      rebuild from cached data only
-#   ./run.sh test       run the test suite
-#   ./run.sh login      re-authenticate with Garmin
-#   ./run.sh hosted-secrets  upload config + Garmin tokens for the hosted copy (docs/hosting.md)
+# Training dashboard. The pages are built and published by a scheduled GitHub Actions job
+# (docs/hosting.md); this script is for setup, the Garmin login and development.
+#   ./run.sh login       sign in to Garmin and hand the tokens to the job
+#   ./run.sh setup-plan  once: create the private plan repo and give the job read access
+#   ./run.sh plan        fetch the plan repo and rebuild private/config.toml from it
+#   ./run.sh preview     development: plan + sync + build, then open the pages from disk
+#   ./run.sh test        run the test suite
 set -euo pipefail
 cd "$(dirname "$0")"
-DIR="$(pwd)"
-LABEL="local.garmin-dashboard"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-PORT="$(.venv/bin/python -c 'import settings; print(settings.load_athlete()["app"]["port"])' 2>/dev/null || echo 8765)"
-URL="http://127.0.0.1:$PORT/"
+PY=.venv/bin/python
 
-if [ ! -x .venv/bin/python ]; then
+if [ ! -x "$PY" ]; then
   echo "No virtualenv found. Creating one..."
   uv venv --python 3.13 .venv
-  uv pip install --python .venv/bin/python -r requirements.txt
+  uv pip install --python "$PY" -r requirements.txt
 fi
 
-write_plist() {
-  mkdir -p "$HOME/Library/LaunchAgents" data
-  cat > "$PLIST" <<PLISTEOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$DIR/.venv/bin/python</string>
-    <string>$DIR/serve.py</string>
-    <string>--no-browser</string>
-  </array>
-  <key>WorkingDirectory</key><string>$DIR</string>
-  <key>EnvironmentVariables</key><dict><key>DASHBOARD_RESTART_ON_CHANGE</key><string>1</string></dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-  <key>ProcessType</key><string>Adaptive</string>
-  <key>StandardOutPath</key><string>$DIR/data/serve.log</string>
-  <key>StandardErrorPath</key><string>$DIR/data/serve.log</string>
-</dict>
-</plist>
-PLISTEOF
+need_gh() { command -v gh >/dev/null || { echo "needs the GitHub CLI (gh)"; exit 1; }; }
+
+upload_tokens() {
+  # the tokenstore the config names ([sync] tokenstore); the workflow restores it there
+  TOKENS="$("$PY" -c 'import settings, pathlib; print(pathlib.Path(settings.load_athlete()["sync"]["tokenstore"]).expanduser())')"
+  [ -d "$TOKENS" ] || { echo "no Garmin tokens in $TOKENS"; exit 1; }
+  tar -czf - -C "$TOKENS" . | base64 | gh secret set GARMIN_TOKENSTORE_TGZ_B64
+  if ! grep -q '^CACHE_KEY' <<< "$(gh secret list)"; then   # no pipe: grep's early exit can't fail it
+    openssl rand -base64 32 | gh secret set CACHE_KEY      # set once; it encrypts the cache
+  fi
 }
 
-# Prefer the served page when the background service is up: that one has the
-# Sync button, the bare file does not.
-open_result() {
-  if curl -sf "${URL}api/status" >/dev/null 2>&1; then open "$URL"; else open dashboard.html; fi
+fetch_plan() {
+  if [ -d private/plan/.git ]; then
+    git -C private/plan pull -q --ff-only
+  else
+    need_gh
+    gh repo clone "${PLAN_REPO:-$(gh api user --jq .login)/training-plan}" private/plan -- -q
+  fi
+  "$PY" coach.py replay private/plan
 }
 
-[ -f private/config.toml ] || [ -n "${DASHBOARD_CONFIG:-}" ] || \
-  echo "note: private/config.toml missing - using placeholders. mkdir -p private && cp config.example.toml private/config.toml"
+case "${1:-help}" in
+  login)
+    need_gh
+    "$PY" login.py
+    upload_tokens
+    echo "Tokens uploaded. Refresh the page now with: gh workflow run hosted.yml" ;;
 
-case "${1:-serve}" in
-  serve) exec .venv/bin/python serve.py ;;
-  login) exec .venv/bin/python login.py ;;
-  build) .venv/bin/python build_dashboard.py && open_result ;;
-  test)  exec .venv/bin/python -m unittest discover -s tests -t . ;;
-  sync)  .venv/bin/python garmin_sync.py
-         .venv/bin/python build_dashboard.py
-         open_result ;;
+  setup-plan)
+    need_gh
+    REPO="${2:-$(gh api user --jq .login)/training-plan}"
+    [ -f private/config.toml ] || { echo "private/config.toml missing: cp config.example.toml private/config.toml and fill it in"; exit 1; }
+    [ ! -e private/plan ] || { echo "private/plan already exists - the plan repo is set up"; exit 1; }
+    TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+    gh repo create "$REPO" --private --description "Training plan read by the dashboard job" >/dev/null
+    git init -q -b main "$TMP/plan"
+    git -C "$TMP/plan" config user.name "$(git config user.name)"
+    git -C "$TMP/plan" config user.email "$(git config user.email)"
+    mkdir "$TMP/plan/updates"
+    sed '/^# GENERATED by coach.py/d' private/config.toml > "$TMP/plan/config.toml"
+    cp docs/plan-repo-readme.md "$TMP/plan/README.md"
+    echo "One file per coach update, named by date: 2030-01-31.toml" > "$TMP/plan/updates/README.md"
+    git -C "$TMP/plan" add -A
+    git -C "$TMP/plan" commit -q -m "Plan repo: base config"
+    git -C "$TMP/plan" push -q "$(gh repo view "$REPO" --json sshUrl --jq .sshUrl)" main
+    # a key that can only read this one repo, for the job
+    ssh-keygen -q -t ed25519 -N "" -C "dashboard job (read-only)" -f "$TMP/key"
+    gh repo deploy-key add "$TMP/key.pub" -R "$REPO" -t "dashboard job (read-only)" >/dev/null
+    gh secret set PLAN_DEPLOY_KEY < "$TMP/key"
+    gh secret set PLAN_REPO --body "$REPO"
+    PLAN_REPO="$REPO" fetch_plan
+    echo "Created $REPO (private). Now let your coach write to it: docs/coach-updates.md" ;;
 
-  install)
-    write_plist
-    launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-    launchctl bootstrap "gui/$(id -u)" "$PLIST"
-    sleep 2
-    if curl -sf "${URL}api/status" >/dev/null; then
-      echo "Running in the background. It will start again at every login."
-      echo "Dashboard: $URL"
-      open "$URL"
-    else
-      echo "Started, but not answering yet. Check the log:"
-      echo "  tail -20 $DIR/data/serve.log"
-      exit 1
-    fi ;;
+  plan) fetch_plan ;;
 
-  uninstall)
-    launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-    rm -f "$PLIST"
-    echo "Stopped and removed. './run.sh' still works for a one-off server." ;;
+  preview)
+    fetch_plan
+    "$PY" garmin_sync.py
+    "$PY" build_dashboard.py --out data/preview
+    open data/preview/dashboard.html ;;
 
-  status)
-    if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
-      echo "service: installed"
-      launchctl print "gui/$(id -u)/$LABEL" | grep -E '^\s+(state|pid) ' || true
-    else
-      echo "service: not installed"
-    fi
-    if curl -sf "${URL}api/status" >/dev/null 2>&1; then
-      echo "responding: yes  ($URL)"
-    else
-      echo "responding: no"
-    fi ;;
+  test) exec "$PY" -m unittest discover -s tests -t . ;;
 
-  hosted-secrets)
-    # The hosted copy (docs/hosting.md) reads these from GitHub Actions secrets.
-    # Re-run after a Coach update or ./run.sh login, so the hosted copy matches.
-    command -v gh >/dev/null || { echo "needs the GitHub CLI (gh)"; exit 1; }
-    [ -f private/config.toml ] || { echo "private/config.toml missing"; exit 1; }
-    gh secret set DASHBOARD_CONFIG_TOML < private/config.toml
-    # the tokenstore the config names ([sync] tokenstore); the workflow restores it there
-    TOKENS="$(.venv/bin/python -c 'import settings, pathlib; print(pathlib.Path(settings.load_athlete()["sync"]["tokenstore"]).expanduser())')"
-    [ -d "$TOKENS" ] || { echo "no Garmin tokens in $TOKENS - run ./run.sh login first"; exit 1; }
-    tar -czf - -C "$TOKENS" . | base64 | gh secret set GARMIN_TOKENSTORE_TGZ_B64
-    if ! grep -q '^CACHE_KEY' <<< "$(gh secret list)"; then   # no pipe: grep's early exit can't fail it
-      openssl rand -base64 32 | gh secret set CACHE_KEY      # set once; it encrypts the cache
-    fi
-    echo "Secrets updated. Run it now: gh workflow run hosted.yml" ;;
-
-  *) echo "usage: ./run.sh [serve|install|uninstall|status|sync|build|test|login|hosted-secrets]"; exit 1 ;;
+  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; [ "${1:-help}" = help ] || exit 2 ;;
 esac

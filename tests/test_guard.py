@@ -136,7 +136,7 @@ class NeverShown(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_page_scripts_parse(self):
-        """A broken quote kills every script on the page (sync, alerts, coach)."""
+        """A broken quote kills every script on the page (alerts, coach)."""
         import shutil
         import subprocess
         node = shutil.which("node")
@@ -149,30 +149,41 @@ class NeverShown(unittest.TestCase):
             res = subprocess.run([node, "--check", str(p)], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f"{name}: {res.stderr}")
 
-    def test_hosted_copy_has_no_coach_data_and_no_sync(self):
-        out = Path(self.tmp.name) / "hosted"
-        cache = Path(self.tmp.name) / "cache"
-        pages = {p.name: p.read_text() for p in B.build(cache, out, config=B.ROOT / "config.example.toml",
-                                                        now=NOW, hosted=True)}
-        for name, html in pages.items():
-            for marker in ('id="coachdata"', 'id="coachdlg"', 'id="coachbtn"', 'id="syncbtn"',
-                           "Update for my training dashboard"):
+    def test_pages_are_static_and_not_indexed(self):
+        for name, html in self.pages.items():
+            self.assertIn('content="noindex,nofollow"', html, name)
+            for marker in ("fetch(", "/api/", "syncbtn"):              # no server behind the pages
                 self.assertNotIn(marker, html, f"{name}: {marker}")
-            self.assertIn('content="noindex,nofollow"', html)
-            self.assertIn('data-hosted="1"', html)
-        self.assertNotIn("noindex", self.pages["dashboard.html"])           # the local pages are unchanged
-        self.assertIn('id="coachdata"', self.pages["dashboard.html"])
 
-    def test_hosted_copy_drops_session_notes_but_keeps_the_verdict(self):
+    def build(self, name, config=B.ROOT / "config.example.toml", **kw):
+        return B.build(Path(self.tmp.name) / "cache", Path(self.tmp.name) / name, config=config, now=NOW, **kw)[0].read_text()
+
+    def test_session_notes_stay_off_the_pages_but_the_verdict_counts(self):
         conf = Path(self.tmp.name) / "notes.toml"
         conf.write_text((B.ROOT / "config.example.toml").read_text()
                         + f'\n[[session]]\ndate = {TODAY}\naccept = true\nnote = "SECRET-NOTE"\n')
-        cache = Path(self.tmp.name) / "cache"
-        local = B.build(cache, Path(self.tmp.name) / "l", config=conf, now=NOW)[0].read_text()
-        hosted = B.build(cache, Path(self.tmp.name) / "h", config=conf, now=NOW, hosted=True)[0].read_text()
-        self.assertIn("SECRET-NOTE", local)
-        self.assertNotIn("SECRET-NOTE", hosted)
-        self.assertIn("Verdict accepted.", hosted)
+        html = self.build("notes", config=conf)
+        self.assertNotIn("SECRET-NOTE", html)                         # nor in the coach prompt
+        self.assertIn("Verdict accepted.", html)
+
+    def test_prompt_lists_sessions_without_the_caps(self):
+        data = re.search(r'id="coachdata">(.*?)</script>', self.pages["dashboard.html"], re.S).group(1)
+        prompt = json.loads(data.replace("<\\/", "</"))["prompt"]
+        self.assertIn("of the time above the easy cap · dashboard: ", prompt)
+        self.assertNotRegex(prompt, r"(cap|above) \d")
+
+    def test_plan_status_is_shown(self):
+        report = {"as_of": "2030-03-10", "updates": 1, "misnamed": ["<b>.toml: bad name"],
+                  "last": {"file": "2030-03-10.toml", "date": "2030-03-10", "changes": 1,
+                           "problems": ["easy.hr_cap_bpm 'high' is not a number"]}}
+        html = self.build("status", report=report, repo="me/plan")
+        text = visible(html)
+        self.assertIn("plan 10 Mar", text)
+        self.assertIn("Last update: 10 Mar, 1 value changed.", text)
+        self.assertIn("Coach update 10 Mar not fully taken over: easy.hr_cap_bpm 'high' is not a number (+1 more, see Coach)", text)
+        self.assertNotIn("<b>.toml", html)                            # escaped
+        self.assertIn("repo me/plan", html)
+        self.assertNotIn("not fully taken over", visible(self.pages["dashboard.html"]))
 
     def test_three_pages_built(self):
         self.assertEqual(set(self.pages), {"dashboard.html", "season.html", "health.html"})
