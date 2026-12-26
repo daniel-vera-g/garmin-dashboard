@@ -1,7 +1,9 @@
-# Starts the dashboard job (hosted.yml) when the last refresh is old enough.
+# Starts the dashboard job (hosted.yml) when the last refresh is old enough, and keeps itself
+# going: each run waits an hour, then starts the next one.
 #
-# GitHub starts scheduled runs late and drops some. So this tries every 15 minutes and does
-# nothing unless a refresh is due: a dropped try costs minutes, not a whole interval.
+# The hour is the wait timer of the environment "refresh-timer" (docs/hosting.md); waiting uses
+# no runner. GitHub starts scheduled runs late and drops most of them, so the schedule here only
+# starts the chain again if it ever breaks.
 #
 # This is the only workflow that may write (start and enable workflows). It gets no secrets,
 # checks out nothing and runs no code but the calls below. Its log is public: ages only.
@@ -15,22 +17,34 @@ on:
 permissions:
   actions: write
 
-concurrency:
-  group: refresh-when-due
-  cancel-in-progress: false
-
 jobs:
   start:
     if: vars.HOSTED_ENABLED == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    concurrency:              # on this job only: a waiting chain must not block the schedule
+      group: refresh-when-due
+      cancel-in-progress: false
+    outputs:
+      at: ${{ steps.chain.outputs.at }}
+      waiting: ${{ steps.chain.outputs.waiting }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      - name: Look for a run that is already waiting
+        id: chain
+        run: |
+          echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
+          waiting=$(gh run list --workflow refresh.yml --status waiting --limit 5 --json databaseId --jq length) || true
+          echo "waiting=$waiting" >> "$GITHUB_OUTPUT"
+          echo "runs waiting to start the next one: ${waiting:-unknown}"
+
       - name: Start a refresh if the last one is old enough
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          # about every 2 hours: with the backup in hosted.yml at most ~500 deployments a
-          # month (what Cloudflare's free plan names) and ~150 Garmin calls a day
+          # with a try every hour that is every 2 hours: with the backup in hosted.yml fewer
+          # than 500 deployments a month (what Cloudflare's free plan names) and ~150 Garmin
+          # calls a day
           DUE_AFTER_MIN: 110
         run: |
           # age in minutes and result of the last refresh, however it was started
@@ -53,3 +67,36 @@ jobs:
           case "$result" in
             failure|timed_out) echo "the last refresh failed - see the hosted.yml runs"; exit 1 ;;
           esac
+
+  next:
+    needs: start
+    # also after a failed start: only a chain that is already waiting makes this one stop.
+    # Should two ever wait, the first to go on finds the other and ends here.
+    if: ${{ !cancelled() && needs.start.result != 'skipped' && (needs.start.outputs.waiting || '0') == '0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: refresh-timer
+      deployment: false       # only the wait timer is used
+    steps:
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STARTED: ${{ needs.start.outputs.at }}
+          MIN_WAIT_MIN: 30
+        run: |
+          # without a wait timer (GitHub creates a missing environment without one) the runs
+          # would start each other nonstop
+          now=$(date +%s)
+          waited=$(( (now - ${STARTED:-$now}) / 60 ))
+          if [ "$waited" -lt "$MIN_WAIT_MIN" ]; then
+            echo "waited only $waited min - set the wait timer of the environment refresh-timer (docs/hosting.md)"
+            exit 1
+          fi
+          for pause in 30 120 300 0; do
+            gh workflow run refresh.yml --ref main > /dev/null && { echo "next run started after $waited min"; exit 0; }
+            sleep "$pause"
+          done
+          echo "could not start the next run - the schedule starts the chain again"
+          exit 1
