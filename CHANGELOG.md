@@ -5,6 +5,12 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 features, **patch** = fixes. The running version is shown at the bottom of each page.
 How to release: [docs/releasing.md](docs/releasing.md).
 
+## [2.2.1] - 2026-12-26
+
+### Fixed
+- The job has its own schedule again, every 6 hours, as a backup. Since 2.2.0 it relied on
+  the starter alone, and GitHub can take hours to begin running a new schedule.
+
 ## [2.2.0] - 2026-12-26
 
 ### Changed
