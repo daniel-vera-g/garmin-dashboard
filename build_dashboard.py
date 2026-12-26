@@ -928,7 +928,7 @@ def coach_dialog(nd: coach.Needs, prompt_text: str, report: dict | None) -> tupl
 <h3>Send this to your coach</h3>
 <textarea id="coachprompt" rows="12" readonly></textarea>
 <div class="row"><button class="btn" id="coachcopy">Copy prompt</button></div>
-<p>The coach saves the update to the plan repo. It shows here after the next refresh (every 3 hours).</p>
+<p>The coach saves the update to the plan repo. It shows here after the next refresh (about every 2 hours).</p>
 </dialog><script type="application/json" id="coachdata">{data}</script>"""
     return button, dialog
 

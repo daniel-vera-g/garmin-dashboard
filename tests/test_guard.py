@@ -11,7 +11,9 @@ them if they did.
 """
 import json
 import re
+import subprocess
 import tempfile
+import textwrap
 from html.parser import HTMLParser
 import unittest
 from datetime import date, datetime, timedelta
@@ -210,16 +212,40 @@ class NeverShown(unittest.TestCase):
             self.assertNotIn(word, self.cache_text, f"cache contains {word}")
 
 
-class Workflow(unittest.TestCase):
-    """The scheduled job runs in a public repo."""
+class Workflows(unittest.TestCase):
+    """The jobs run in a public repo."""
+    folder = B.ROOT / ".github" / "workflows"
 
-    def test_the_job_that_may_write_sees_no_secrets_and_runs_no_other_code(self):
-        text = (B.ROOT / ".github" / "workflows" / "hosted.yml").read_text()
-        main, keeper = text.split("\n  keep-schedule:\n")
-        self.assertNotIn(": write", main)
-        self.assertEqual(re.findall(r"\w+: write", keeper), ["actions: write"])
+    def test_the_workflow_that_may_write_sees_no_secrets_and_runs_no_other_code(self):
+        self.assertNotIn(": write", (self.folder / "hosted.yml").read_text())
+        text = (self.folder / "refresh.yml").read_text()
+        self.assertEqual(re.findall(r"\w+: write", text), ["actions: write"])
         for marker in ("secrets.", "uses:", "npx", "pip "):
-            self.assertNotIn(marker, keeper)
+            self.assertNotIn(marker, text)
+
+    def start(self, last):
+        """Run the script of refresh.yml with a fake gh; last = what it says about the last run."""
+        script = textwrap.dedent((self.folder / "refresh.yml").read_text().split("run: |\n")[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = Path(tmp) / "gh"
+            gh.write_text('#!/bin/sh\necho "$1 $2" >> "$CALLS"\n[ "$1 $2" = "run list" ] && echo "$LAST"\nexit 0\n')
+            gh.chmod(0o755)
+            env = {"PATH": f"{tmp}:/usr/bin:/bin", "CALLS": f"{tmp}/calls", "LAST": last,
+                   "GH_REPO": "me/repo", "DUE_AFTER_MIN": "110"}
+            r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+            return r.returncode, "workflow run" in (Path(tmp) / "calls").read_text(), r.stdout
+
+    def test_a_refresh_starts_only_when_it_is_due(self):
+        self.assertEqual(self.start("109 success")[:2], (0, False))
+        self.assertEqual(self.start("3 ")[:2], (0, False))                # still running
+        self.assertEqual(self.start("110 success")[:2], (0, True))
+        self.assertEqual(self.start("")[:2], (0, True))                   # never ran
+
+    def test_a_failed_refresh_is_retried_when_due_and_reported(self):
+        self.assertEqual(self.start("20 failure")[:2], (0, False))        # no hammering
+        code, started, out = self.start("120 failure")
+        self.assertEqual((code, started), (1, True))
+        self.assertIn("the last refresh failed", out)
 
 
 if __name__ == "__main__":

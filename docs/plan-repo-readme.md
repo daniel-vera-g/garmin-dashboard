@@ -23,7 +23,7 @@ verdict, save it here:
    the chat.
 
 Keep health remarks out of the files and tell me those in the chat. The dashboard
-refreshes every 3 hours. It lists every value it couldn't take over.
+refreshes about every 2 hours. It lists every value it couldn't take over.
 
 ## Format
 

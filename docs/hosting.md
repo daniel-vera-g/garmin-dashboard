@@ -11,7 +11,7 @@ leaves `<user>.github.io` open. The deployment artifact would also be downloadab
 
 ## What the job does
 
-`.github/workflows/hosted.yml`, every 3 hours:
+`.github/workflows/hosted.yml`, about every 2 hours:
 
 1. clones the private plan repo and applies the coach updates
    ([coach-updates.md](coach-updates.md));
@@ -19,6 +19,12 @@ leaves `<user>.github.io` open. The deployment artifact would also be downloadab
 3. builds the pages and deploys them, with `noindex` and `no-store` headers.
 
 The pages are read-only. The plan is changed in the plan repo.
+
+**What starts it:** `.github/workflows/refresh.yml` tries every 15 minutes and starts the job
+only if the last run began 110 minutes ago or more, whoever started it. GitHub runs schedules
+late and drops some; trying often means a dropped start costs minutes instead of a whole
+interval. A failed refresh is retried when the next one is due, and the starter then fails
+too: GitHub mails you about failed scheduled runs, not about runs another workflow started.
 
 ## Privacy rules (the repo is public)
 
@@ -28,7 +34,7 @@ The pages are read-only. The plan is changed in the plan repo.
 | Garmin tokens | A repository **secret**, written to the runner with `umask 077` |
 | Garmin cache between runs (health data) | Stored in the Actions cache **encrypted** with `CACHE_KEY` (AES-256, PBKDF2); caches can be read by pull-request workflows |
 | Public workflow logs | Clone, sync, build and deploy output is discarded (the deploy output names the deployment URL); only counts or a failure category are printed |
-| Write access to this repo | Only the `keep-schedule` job has any (`actions: write`, to renew the schedule). It gets no secrets, checks out nothing and makes one API call |
+| Write access to this repo | Only `refresh.yml` has any (`actions: write`, to start the job and renew the schedule). It gets no secrets, checks out nothing and only calls the GitHub API |
 | Third-party code in the job | Actions pinned by commit, wrangler by exact version; the cache key is visible only to the two encryption steps |
 | Deployment | Straight to Cloudflare with wrangler; nothing uploaded to GitHub Pages or as a downloadable artifact |
 | Search engines | `X-Robots-Tag: noindex` + `<meta name="robots">` |
@@ -107,7 +113,9 @@ The job log says only **plan ok** / **sync ok** / **deployed**, or why it failed
   ([#9](https://github.com/daniel-vera-g/garmin-dashboard/issues/9)).
 - To stop: set `HOSTED_ENABLED` to `false` (and delete the Pages project if wanted).
 - GitHub switches a public repo's schedule off after 60 days without activity in it, and
-  coach updates land in the other repo. The small `keep-schedule` job therefore enables the
-  workflow again on every run (log: `schedule ok`). GitHub documents the 60 days, but not
-  that this restarts the count **[uncertain]**. If "Data as of" on the page stops moving, run
-  `gh workflow enable hosted.yml` and start the job once.
+  coach updates land in the other repo. `refresh.yml` therefore enables itself again whenever
+  it starts a refresh. GitHub documents the 60 days, but not that this restarts the count
+  **[uncertain]**.
+- If "Data as of" on the page stops moving, look at both lists:
+  `gh run list --workflow refresh.yml` (is it tried?) and `--workflow hosted.yml` (does it
+  work?). `gh workflow enable refresh.yml` switches a paused schedule on again.

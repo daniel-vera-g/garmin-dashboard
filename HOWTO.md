@@ -2,8 +2,8 @@
 
 ## Every day
 
-Open your dashboard address (bookmark it) and sign in with GitHub. It refreshes every 3
-hours; the header shows when Garmin was last read, the bottom of the page which date the
+Open your dashboard address (bookmark it) and sign in with GitHub. It refreshes about
+every 2 hours, sometimes later when GitHub is busy; the header shows when Garmin was last read, the bottom of the page which date the
 plan is from. To refresh now:
 
 ```bash
@@ -104,7 +104,7 @@ and the **earliest** it can open - a lower bound, since sleep and readiness can'
 predicted.
 
 Readiness and recovery time come from Garmin's **latest** reading at the last refresh.
-They drop after every workout, so the Garmin app can be ahead by up to 3 hours.
+They drop after every workout, so the Garmin app can be ahead by a few hours.
 Values from the night (sleep, HRV, sleep history) don't change during the day.
 
 ## Threshold km - the hero number

@@ -121,8 +121,10 @@ targets, dates) are never part of a decision here - they live in the config.
 | Updates are replayed on every run and never merged back | Default | No state to keep, no write access for the job |
 | Updates apply without a preview step; rejected values are shown on the page | Default | Checks are strict, ranges are limited, undo is one deletion |
 | The prompt names missing targets but repeats no plan values | Default | The coach reads them in the repo, so the page holds nothing extra |
-| The job stays in the public repo and reads the plan with a read-only deploy key | Default | No personal access token to renew. Cost: an update waits for the next run (up to 3 h) |
+| The job stays in the public repo and reads the plan with a read-only deploy key | Default | No personal access token to renew. Cost: an update waits for the next run |
 | The job renews its own schedule through the API, in a separate job without secrets (v2.1.1) | Owner asked for a safeguard | GitHub stops schedules after 60 days without repo activity. The alternative, an automatic commit every few weeks, needs write access to the code and clutters the history |
+| A small starter tries every 15 minutes and refreshes only when the last one is about 2 hours old (v2.2.0) | Owner asked for smaller gaps | GitHub dropped two of the first three 3-hourly runs. Trying often is free and needs no new service or token. A real refresh every 15 minutes would load Garmin and pass Cloudflare's 500 deployments a month, if uploads count |
+| Not used: a timer outside GitHub (e.g. a Cloudflare Worker) | Default | Punctual, but it needs a GitHub token that has to be stored and renewed. The next step if gaps stay long |
 
 **Considered for the plan's home and not used:**
 

@@ -19,7 +19,7 @@ updates to the base, oldest first, and builds the pages from the result.
    the coach, or just agree a change in the chat.
 2. The coach saves the change as a new file in `updates/`, through its GitHub connector.
    This works from a phone.
-3. The page shows it after the next run (every 3 hours). The header says which date the
+3. The page shows it after the next run (about every 2 hours). The header says which date the
    plan is from. Values that weren't taken over appear in **Alerts** and in the popup.
 
 **By hand:** add a file to `updates/` on github.com or in the GitHub app. The format is in

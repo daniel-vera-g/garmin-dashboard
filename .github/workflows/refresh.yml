@@ -1,0 +1,53 @@
+# Starts the dashboard job (hosted.yml) when the last refresh is old enough.
+#
+# GitHub starts scheduled runs late and drops some. So this tries every 15 minutes and does
+# nothing unless a refresh is due: a dropped try costs minutes, not a whole interval.
+#
+# This is the only workflow that may write (start and enable workflows). It gets no secrets,
+# checks out nothing and runs no code but the calls below. Its log is public: ages only.
+name: Refresh when due
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "8,23,38,53 * * * *"
+
+permissions:
+  actions: write
+
+concurrency:
+  group: refresh-when-due
+  cancel-in-progress: false
+
+jobs:
+  start:
+    if: vars.HOSTED_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start a refresh if the last one is old enough
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # about every 2 hours: at most ~370 deployments a month (Cloudflare's free plan
+          # names 500) and ~110 Garmin calls a day
+          DUE_AFTER_MIN: 110
+        run: |
+          # age in minutes and result of the last refresh, however it was started
+          last=$(gh run list --workflow hosted.yml --branch main --limit 1 --json createdAt,conclusion \
+            --jq '.[0] // empty | "\((now - (.createdAt | fromdateiso8601)) / 60 | floor) \(.conclusion)"')
+          read -r age result <<< "$last" || true
+          if [ -n "$age" ] && [ "$age" -lt "$DUE_AFTER_MIN" ]; then
+            echo "not due: last refresh $age min ago"
+            exit 0
+          fi
+          gh workflow run hosted.yml --ref main > /dev/null
+          echo "refresh started (last one: ${age:-never} min ago)"
+          # GitHub switches a public repo's schedule off after 60 days without activity in it;
+          # enabling the workflow again restarts that count
+          gh api --silent -X PUT "repos/$GH_REPO/actions/workflows/refresh.yml/enable" \
+            || echo "could not renew the schedule - GitHub may pause it after 60 days"
+          # GitHub mails the owner about failed scheduled runs only, and the refresh is not one
+          case "$result" in
+            failure|timed_out) echo "the last refresh failed - see the hosted.yml runs"; exit 1 ;;
+          esac
