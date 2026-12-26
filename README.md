@@ -92,7 +92,7 @@ build_dashboard.py   renders dashboard.html, season.html, health.html
 assets/              page.css, page.js, keep.js - written into each page at build time
 coach.py             applies the coach updates to the config; what's missing; the coach prompt
 settings.py          reads private/config.toml (defaults = config.example.toml)
-.github/workflows/   the job (plan, sync, build, deploy) and the starter that runs it when due
+.github/workflows/   the job (plan, sync, build, deploy) and the chain that starts it when due
 run.sh               Garmin login, setup and development commands
 VERSION, CHANGELOG.md  release version and per-release changes (docs/releasing.md)
 tests/               unittest suite on synthetic data; tests/demo.py builds a demo season

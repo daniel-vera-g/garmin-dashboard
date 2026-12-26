@@ -14,6 +14,7 @@ import re
 import subprocess
 import tempfile
 import textwrap
+import time
 from html.parser import HTMLParser
 import unittest
 from datetime import date, datetime, timedelta
@@ -223,17 +224,26 @@ class Workflows(unittest.TestCase):
         for marker in ("secrets.", "uses:", "npx", "pip "):
             self.assertNotIn(marker, text)
 
-    def start(self, last):
-        """Run the script of refresh.yml with a fake gh; last = what it says about the last run."""
-        script = textwrap.dedent((self.folder / "refresh.yml").read_text().split("run: |\n")[1])
+    def script(self, step, answers, **env):
+        """Run one step of refresh.yml with a fake gh: (exit code, gh calls, output)."""
+        text = (self.folder / "refresh.yml").read_text().split(f"- name: {step}\n")[1]
+        script = textwrap.dedent(re.split(r"\n(?= {0,6}\S)", text.split("run: |\n")[1])[0])
         with tempfile.TemporaryDirectory() as tmp:
-            gh = Path(tmp) / "gh"
-            gh.write_text('#!/bin/sh\necho "$1 $2" >> "$CALLS"\n[ "$1 $2" = "run list" ] && echo "$LAST"\nexit 0\n')
-            gh.chmod(0o755)
-            env = {"PATH": f"{tmp}:/usr/bin:/bin", "CALLS": f"{tmp}/calls", "LAST": last,
-                   "GH_REPO": "me/repo", "DUE_AFTER_MIN": "110"}
+            for name, body in {"gh": 'echo "$*" >> "$CALLS"\n' + answers, "sleep": ""}.items():
+                (Path(tmp) / name).write_text("#!/bin/sh\n" + body + "\n")
+                (Path(tmp) / name).chmod(0o755)
+            env = {"PATH": f"{tmp}:/usr/bin:/bin", "CALLS": f"{tmp}/calls", "GITHUB_OUTPUT": f"{tmp}/out",
+                   "GH_REPO": "me/repo", **env}
+            (Path(tmp) / "calls").touch()
             r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
-            return r.returncode, "workflow run" in (Path(tmp) / "calls").read_text(), r.stdout
+            out = Path(env["GITHUB_OUTPUT"])
+            return r.returncode, (Path(tmp) / "calls").read_text(), r.stdout + (out.read_text() if out.exists() else "")
+
+    def start(self, last):
+        """last = what gh says about the last refresh."""
+        code, calls, out = self.script("Start a refresh if the last one is old enough",
+                                       f'[ "$1 $2" = "run list" ] && echo "{last}"\nexit 0', DUE_AFTER_MIN="110")
+        return code, "workflow run hosted.yml" in calls, out
 
     def test_a_refresh_starts_only_when_it_is_due(self):
         self.assertEqual(self.start("109 success")[:2], (0, False))
@@ -246,6 +256,29 @@ class Workflows(unittest.TestCase):
         code, started, out = self.start("120 failure")
         self.assertEqual((code, started), (1, True))
         self.assertIn("the last refresh failed", out)
+
+    def test_a_run_says_whether_another_one_is_waiting(self):
+        look = "Look for a run that is already waiting"
+        self.assertIn("waiting=1\n", self.script(look, "echo 1")[2])
+        code, _, out = self.script(look, "exit 1")          # GitHub doesn't answer: go on
+        self.assertEqual(code, 0)
+        self.assertIn("waiting=\n", out)
+        self.assertRegex(out, r"at=\d+\n")
+
+    def next(self, waited_min, answers="exit 0"):
+        started = "" if waited_min is None else str(int(time.time()) - waited_min * 60)
+        code, calls, out = self.script("Start the next run", answers, STARTED=started, MIN_WAIT_MIN="30")
+        return code, calls.count("workflow run refresh.yml --ref main"), out
+
+    def test_each_run_starts_the_next_one(self):
+        self.assertEqual(self.next(61)[:2], (0, 1))
+        self.assertEqual(self.next(61, "exit 1")[:2], (1, 4))             # retried, then given up
+
+    def test_without_the_wait_timer_the_chain_stops(self):
+        for waited in (0, 29, None):
+            code, calls, out = self.next(waited)
+            self.assertEqual((code, calls), (1, 0))
+            self.assertIn("set the wait timer", out)
 
 
 if __name__ == "__main__":

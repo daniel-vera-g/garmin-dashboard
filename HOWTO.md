@@ -3,8 +3,8 @@
 ## Every day
 
 Open your dashboard address (bookmark it) and sign in with GitHub. It refreshes about
-every 2 hours, sometimes later when GitHub is busy; the header shows when Garmin was last read, the bottom of the page which date the
-plan is from. To refresh now:
+every 2 hours; the header shows when Garmin was last read, the bottom of the page which date
+the plan is from. To refresh now:
 
 ```bash
 gh workflow run hosted.yml
@@ -14,7 +14,7 @@ gh workflow run hosted.yml
 
 | What you see | What to do |
 |---|---|
-| "Data as of" is many hours old | Look at the job: `gh run list --workflow hosted.yml`. The log says why ([docs/hosting.md](docs/hosting.md)) |
+| "Data as of" is more than 4 hours old | Look at the job: `gh run list --workflow hosted.yml`. If the last run failed, its log says why ([docs/hosting.md](docs/hosting.md)). If there was no run, `gh workflow run refresh.yml` starts the automatic refreshes again |
 | `sync failed: Garmin login` in the log | `./run.sh login` |
 | "no target" everywhere | The config has no phases or weekly targets - use **Coach** (below) |
 | "Coach update … not fully taken over" | Ask the coach to save a corrected update |

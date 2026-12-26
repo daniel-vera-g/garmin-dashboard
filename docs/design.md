@@ -125,7 +125,10 @@ targets, dates) are never part of a decision here - they live in the config.
 | The job renews its own schedule through the API, in a separate job without secrets (v2.1.1) | Owner asked for a safeguard | GitHub stops schedules after 60 days without repo activity. The alternative, an automatic commit every few weeks, needs write access to the code and clutters the history |
 | A small starter tries every 15 minutes and refreshes only when the last one is about 2 hours old (v2.2.0) | Owner asked for smaller gaps | GitHub dropped two of the first three 3-hourly runs. Trying often is free and needs no new service or token. A real refresh every 15 minutes would load Garmin and pass Cloudflare's 500 deployments a month, if uploads count |
 | The job keeps its own schedule every 6 hours as a backup (v2.2.1) | Default | One schedule that GitHub doesn't run would mean no refresh at all |
-| Not used: a timer outside GitHub (e.g. a Cloudflare Worker) | Default | Punctual, but it needs a GitHub token that has to be stored and renewed. The next step if gaps stay long |
+| Each starter run waits an hour, then starts the next one; the schedules are only backups (v2.3.0) | Owner chose this over a timer outside GitHub | GitHub ran 1 of about 40 scheduled tries on the first day. A run started by another one is not a scheduled run, so it isn't dropped. An environment's wait timer uses no runner and needs no key |
+| The wait is one hour, not two (v2.3.0) | Default | After a refresh by hand the next one comes at most 3 hours later; with a two-hour wait it could take almost 4 |
+| A run that didn't really wait stops the chain (v2.3.0) | Default | GitHub creates a missing environment without a timer; the runs would then start each other nonstop |
+| Not used: a timer outside GitHub (e.g. a Cloudflare Worker) | Owner chose the chain | Punctual, but it needs a GitHub token that has to be stored and renewed. The next step if the chain proves unreliable |
 
 **Considered for the plan's home and not used:**
 

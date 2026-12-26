@@ -20,12 +20,22 @@ leaves `<user>.github.io` open. The deployment artifact would also be downloadab
 
 The pages are read-only. The plan is changed in the plan repo.
 
-**What starts it:** `.github/workflows/refresh.yml` tries every 15 minutes and starts the job
-only if the last run began 110 minutes ago or more, whoever started it. GitHub runs schedules
-late and drops some; trying often means a dropped start costs minutes instead of a whole
-interval. As a backup the job also has its own schedule, every 6 hours. GitHub can take hours
-to start using a new or changed schedule (almost 9 hours the first time here). A failed refresh is retried when the next one is due, and the starter then fails
-too: GitHub mails you about failed scheduled runs, not about runs another workflow started.
+**What starts it:** `.github/workflows/refresh.yml`, a chain. Each run
+
+1. starts the job if its last run began 110 minutes ago or more, whoever started that;
+2. waits an hour, then starts the next run of itself.
+
+So the job runs about every 2 hours, and at most about 3 hours after a refresh you started by
+hand. The hour is the wait timer of the GitHub environment `refresh-timer`; a waiting run uses
+no runner. Only one run waits at a time: a run that finds another one waiting ends after step 1.
+
+GitHub's schedules can't do this alone: they start late and most are dropped (the first day
+here: 1 of about 40 tries). They remain as two backups: `refresh.yml` tries every 15 minutes,
+which starts the chain again if it broke, and the job has its own schedule every 6 hours.
+
+**When a refresh fails** it is retried when the next one is due. GitHub mails you about failed
+scheduled runs, not about runs another workflow started, so the mail comes with the next backup
+run that fails too, which can take most of a day. "Data as of" on the page shows it sooner.
 
 ## Privacy rules (the repo is public)
 
@@ -84,8 +94,17 @@ too: GitHub mails you about failed scheduled runs, not about runs another workfl
    - `./run.sh login` sets the Garmin tokens and, the first time, a random `CACHE_KEY`;
    - `./run.sh setup-plan` sets `PLAN_REPO` and `PLAN_DEPLOY_KEY`
      ([coach-updates.md](coach-updates.md)).
-5. **First run:** `gh workflow run hosted.yml`, then open `https://<host>` (a `_redirects`
-   file sends `/` to the dashboard page; the build has no `index.html`).
+5. **Wait timer** (free for public repos; a private one needs GitHub Enterprise):
+
+   ```bash
+   gh api -X PUT "repos/{owner}/{repo}/environments/refresh-timer" -F wait_timer=60
+   ```
+
+   It shows under Settings → Environments. Without it the chain stops after one run, with a
+   message, and only GitHub's schedules are left.
+6. **First run:** `gh workflow run refresh.yml` starts the first refresh and the chain. Then
+   open `https://<host>` (a `_redirects` file sends `/` to the dashboard page; the build has
+   no `index.html`).
 
 ## Day to day
 
@@ -112,11 +131,13 @@ The job log says only **plan ok** / **sync ok** / **deployed**, or why it failed
 - Renew the Cloudflare API token before the expiry you gave it (then
   `gh secret set CLOUDFLARE_API_TOKEN`); expiry warnings are open
   ([#9](https://github.com/daniel-vera-g/garmin-dashboard/issues/9)).
-- To stop: set `HOSTED_ENABLED` to `false` (and delete the Pages project if wanted).
+- To stop: set `HOSTED_ENABLED` to `false` (and delete the Pages project if wanted). The chain
+  ends at its next run. To start again: set it to `true`, then `gh workflow run refresh.yml`.
 - GitHub switches a public repo's schedule off after 60 days without activity in it, and
   coach updates land in the other repo. `refresh.yml` therefore enables both workflows again
   whenever it starts a refresh. GitHub documents the 60 days, but not that this restarts the count
   **[uncertain]**.
 - If "Data as of" on the page stops moving, look at both lists:
-  `gh run list --workflow refresh.yml` (is it tried?) and `--workflow hosted.yml` (does it
-  work?). `gh workflow enable refresh.yml` switches a paused schedule on again.
+  `gh run list --workflow refresh.yml` (one run should be `waiting`) and
+  `--workflow hosted.yml` (does it work?). `gh workflow run refresh.yml` starts the chain again;
+  if GitHub says the workflow is disabled, `gh workflow enable refresh.yml` first.

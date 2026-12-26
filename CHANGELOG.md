@@ -5,6 +5,15 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 features, **patch** = fixes. The running version is shown at the bottom of each page.
 How to release: [docs/releasing.md](docs/releasing.md).
 
+## [2.3.0] - 2026-12-26
+
+### Changed
+- **Refreshes every 2 hours no longer depend on GitHub's schedule**, which ran 1 of about 40
+  tries on its first day. Each run of `refresh.yml` now waits an hour and starts the next one,
+  using the wait timer of a GitHub environment. The schedules stay as backups.
+- If you host this yourself: create the environment `refresh-timer` once
+  ([docs/hosting.md](docs/hosting.md), setup step 5).
+
 ## [2.2.1] - 2026-12-26
 
 ### Fixed
