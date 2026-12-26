@@ -23,7 +23,8 @@ The pages are read-only. The plan is changed in the plan repo.
 **What starts it:** `.github/workflows/refresh.yml` tries every 15 minutes and starts the job
 only if the last run began 110 minutes ago or more, whoever started it. GitHub runs schedules
 late and drops some; trying often means a dropped start costs minutes instead of a whole
-interval. A failed refresh is retried when the next one is due, and the starter then fails
+interval. As a backup the job also has its own schedule, every 6 hours. GitHub can take hours
+to start using a new or changed schedule (almost 9 hours the first time here). A failed refresh is retried when the next one is due, and the starter then fails
 too: GitHub mails you about failed scheduled runs, not about runs another workflow started.
 
 ## Privacy rules (the repo is public)
@@ -113,8 +114,8 @@ The job log says only **plan ok** / **sync ok** / **deployed**, or why it failed
   ([#9](https://github.com/daniel-vera-g/garmin-dashboard/issues/9)).
 - To stop: set `HOSTED_ENABLED` to `false` (and delete the Pages project if wanted).
 - GitHub switches a public repo's schedule off after 60 days without activity in it, and
-  coach updates land in the other repo. `refresh.yml` therefore enables itself again whenever
-  it starts a refresh. GitHub documents the 60 days, but not that this restarts the count
+  coach updates land in the other repo. `refresh.yml` therefore enables both workflows again
+  whenever it starts a refresh. GitHub documents the 60 days, but not that this restarts the count
   **[uncertain]**.
 - If "Data as of" on the page stops moving, look at both lists:
   `gh run list --workflow refresh.yml` (is it tried?) and `--workflow hosted.yml` (does it

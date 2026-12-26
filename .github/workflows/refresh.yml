@@ -29,8 +29,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          # about every 2 hours: at most ~370 deployments a month (Cloudflare's free plan
-          # names 500) and ~110 Garmin calls a day
+          # about every 2 hours: with the backup in hosted.yml at most ~500 deployments a
+          # month (what Cloudflare's free plan names) and ~150 Garmin calls a day
           DUE_AFTER_MIN: 110
         run: |
           # age in minutes and result of the last refresh, however it was started
@@ -44,9 +44,11 @@ jobs:
           gh workflow run hosted.yml --ref main > /dev/null
           echo "refresh started (last one: ${age:-never} min ago)"
           # GitHub switches a public repo's schedule off after 60 days without activity in it;
-          # enabling the workflow again restarts that count
-          gh api --silent -X PUT "repos/$GH_REPO/actions/workflows/refresh.yml/enable" \
-            || echo "could not renew the schedule - GitHub may pause it after 60 days"
+          # enabling a workflow again restarts that count
+          for w in refresh.yml hosted.yml; do
+            gh api --silent -X PUT "repos/$GH_REPO/actions/workflows/$w/enable" \
+              || echo "could not renew the schedule of $w - GitHub may pause it after 60 days"
+          done
           # GitHub mails the owner about failed scheduled runs only, and the refresh is not one
           case "$result" in
             failure|timed_out) echo "the last refresh failed - see the hosted.yml runs"; exit 1 ;;

@@ -15,6 +15,8 @@ name: Hosted dashboard
 
 on:
   workflow_dispatch:            # by hand, or by refresh.yml about every 2 hours
+  schedule:
+    - cron: "47 */6 * * *"      # backup, in case GitHub doesn't run refresh.yml
 
 permissions:
   contents: read
