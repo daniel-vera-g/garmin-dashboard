@@ -5,6 +5,14 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 features, **patch** = fixes. The running version is shown at the bottom of each page.
 How to release: [docs/releasing.md](docs/releasing.md).
 
+## [2.2.0] - 2026-12-26
+
+### Changed
+- **Shorter gaps between refreshes.** GitHub drops some scheduled runs, which left the page
+  more than 7 hours old. A small starter (`refresh.yml`) now tries every 15 minutes and starts a
+  refresh when the last one is about 2 hours old.
+- A failed refresh is still reported by GitHub's mail, through the starter.
+
 ## [2.1.1] - 2026-12-25
 
 ### Fixed
