@@ -137,7 +137,9 @@ sessions), **Sleep and recovery** (solid nights, bedtime, HRV, sleep history) an
 - **Long run** - the week's longest unstructured run of an hour or more, judged on
   its average HR.
 - **Easy-run HR** - two rules, each on its own line: average HR at or under the
-  cap, and under 10 % of the time above it. Either failing makes the line red; the
+  cap, and under 10 % of the run's time above it ("55% of the time above 140" = more than
+  half the run was over 140). With a `cap_tolerance_bpm`, an average just over the cap is
+  amber, and time above counts from cap + tolerance. Either failing makes the line red; the
   failing part is the red number. The share is what catches a run where a walk at
   the end hides HR drifting up.
 - **Run share** - running km against bike km converted to running (flat and hilly

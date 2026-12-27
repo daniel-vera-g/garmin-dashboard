@@ -5,6 +5,25 @@ All notable changes, newest first. Versions follow [semantic versioning](https:/
 features, **patch** = fixes. The running version is shown at the bottom of each page.
 How to release: [docs/releasing.md](docs/releasing.md).
 
+## [2.4.0] - 2026-12-27
+
+### Added
+- **A range around the easy-run and long-run HR caps**: `cap_tolerance_bpm` in `[easy]` and
+  `[long_run]`. An average up to cap + tolerance is amber instead of red, and time above the
+  easy cap counts from there. Off (0) until your config or a coach update sets it.
+- Season: how many weeks into the season you are.
+- A coach's `[[session]]` entry of the last two weeks that fits no session is now reported
+  under "Not taken over". Before, it was dropped without a word.
+
+### Changed
+- Easy runs say "55% of the time above 140" instead of "55% above 140".
+- Season: "97% of the plan run so far" is now "97% of the planned km done in finished weeks".
+  It never meant how far through the plan you are.
+
+### Fixed
+- A session marked as a race or test was ignored when the day also had a warm-up or cool-down
+  run. The mark now goes to the day's fastest run.
+
 ## [2.3.0] - 2026-12-26
 
 ### Changed

@@ -59,6 +59,9 @@ ftp_w = 250                   # own test result only, never Garmin's estimate
 ```
 
 - A `[[session]]` needs `kind`, `accept` or `pace`. An entry with only a note is ignored.
+- On a day with several sessions, add `name` (part of the activity's name), unless the entry
+  means the run with intervals, or the race or test (the day's fastest run). An entry that
+  fits no session is reported on the dashboard.
 - `kind = "subt"`: every recorded interval counts, whatever its pace, and is judged against
   the HR cap. Use it when the watch misread the pace, for example on a treadmill.
 - `threshold` km counts sub-threshold rep distance only, at or under the HR cap.
@@ -76,8 +79,10 @@ Use exactly the section and key names from `config.toml`, in these sections:
   km. Above that it is red.
 - **Weekly targets:** within ± `*_tolerance` is green, down to `-*_amber_under` or up to
   `+*_amber_over` is amber, beyond that red. These are fractions: 0.1 means 10 %.
-- **Easy runs:** time above the cap is amber from `share_green` and red from
-  `max_share_above`.
+- **Easy and long runs:** an average up to cap + `cap_tolerance_bpm` is amber, beyond it red
+  (0 = no tolerance). Set it in `[easy]` and `[long_run]` separately.
+- **Easy runs, time above:** the share of the run's time spent above cap + tolerance is amber
+  from `share_green` and red from `max_share_above`. Both rules have to pass.
 - **Sleep:** a solid night needs `solid_score` and `solid_hours`, an amber one `amber_score`
   and `amber_hours`.
 - **`hard_session.red_night_ok_readiness`:** one red night before quality is fine at this

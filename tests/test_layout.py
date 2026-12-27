@@ -153,6 +153,12 @@ class Pages(unittest.TestCase):
         for html in (B.home(m, cfg(), sea, now), B.season_page(m, cfg(), sea, now)):
             self.assertNotIn("<img", html)
 
+    def test_season_share_says_what_it_is_a_share_of(self):
+        """"97% of the plan" read as 97 % of the way through the season."""
+        html = self.pages["season.html"]
+        self.assertRegex(html, r"\d+%</b><span>of the planned km done in finished weeks, \d+ of \d+ km")
+        self.assertRegex(html, r"<b>\d+ of \d+</b><span>weeks into the season")
+
     def test_open_is_green_and_closed_is_red(self):
         with tempfile.TemporaryDirectory() as d:
             cache, conf = demo.make(Path(d), open_gate=True)

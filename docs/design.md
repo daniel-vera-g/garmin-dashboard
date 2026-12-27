@@ -95,6 +95,7 @@ targets, dates) are never part of a decision here - they live in the config.
 | Amber zones default to "not set", which keeps the old behaviour (outside green = amber) | Default | Existing configs keep working |
 | Speed sessions with a planned pace band are judged on pace, not HR | Coach | Track reps are pace work |
 | A long run over its cap is red | Coach | |
+| Easy and long runs can get a `cap_tolerance_bpm` (v2.4.0), amber like a rep's; off until the coach sets it. Time above an easy cap counts from cap + tolerance | Owner asked for a range; the values stay the coach's | A run 1 bpm over the cap has about half its time above it, so a tolerance on the average alone would change nothing |
 | Pre-quality gate: both nights at least amber pass; one red night passes at readiness ≥ a configured level | Coach | |
 | Structured runs also fetch the watch's laps; an ACTIVE step holding several laps is split into reps and recoveries by pace | Default | An extra rep inside one workout step merged two reps and the jog |
 | The coach prompt lists every session of the last two weeks and the exact key names | Default | The coach thought sessions were missing and invented key names |

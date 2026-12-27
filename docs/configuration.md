@@ -17,7 +17,7 @@ placeholder, not a recommendation.
 | `[coach]` | `ahead_weeks`: how far ahead the Coach popup looks for missing targets |
 | `[health]` | Thresholds on the Health page: resting-HR rise, sleep shortfall, bed/wake consistency |
 | `[threshold]` | HR caps for sub-threshold reps by rep length; `cap_tolerance_long_bpm` / `cap_tolerance_short_bpm` (and `cap_tolerance_bpm` for both): reps up to cap + tolerance are amber and count as threshold km, above it red; how reps are classified against LT pace |
-| `[easy]`, `[long_run]` | Easy-run and long-run HR caps (a long run over its cap is red); time above the easy cap: `share_green` starts amber, `max_share_above` starts red |
+| `[easy]`, `[long_run]` | Easy-run and long-run HR caps (a long run over its cap is red); `cap_tolerance_bpm` makes an average just over the cap amber instead of red (0 = off), and time above the easy cap is then counted from cap + tolerance. Time above: `share_green` starts amber, `max_share_above` starts red |
 | `[speed]` | `pace_tolerance_s`: s/km outside a session's planned pace band that is still amber |
 | `[runs]` | Run-day targets. Weekly run km and threshold km have three levels: within `*_tolerance` green, down to `-*_amber_under` / up to `+*_amber_over` amber, beyond red (amber 0 = not set: outside green is amber). `threshold_tolerance` 0 = a range as written; a single-figure band then uses `run_km_tolerance` |
 | `[bike]` | Bike-hour cap, easy-ride HR cap, ride distance cap, `ftp_w` (your own test only), run-equivalence and running-share rules |

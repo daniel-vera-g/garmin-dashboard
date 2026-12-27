@@ -222,6 +222,7 @@ details.al-g>summary{padding-top:13px;padding-bottom:13px;border-top:1px solid v
 
 /* season and health */
 .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;font-size:14px;line-height:1.35;color:var(--ink2)}
+.facts:has(li:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}
 .facts b{display:block;font-size:26px;line-height:1.15;font-weight:700;color:var(--ink)}
 .glance{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px}
 .glance a{display:block;padding:9px 0 11px;color:var(--ink);text-decoration:none;border-top:1px solid var(--line);font-size:15px;line-height:1.3}

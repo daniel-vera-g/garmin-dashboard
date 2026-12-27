@@ -121,7 +121,8 @@ def recent_sessions(model: Any, cfg: dict, season: S.Season, today: date) -> lis
             elif s.act.avg_hr:
                 bits.append(f"avg HR {s.act.avg_hr:.0f}")
             if s.kind == "easy" and s.hr_above:
-                bits.append(f"{s.hr_above[0] / s.hr_above[1]:.0%} of the time above the easy cap")
+                bits.append(f"{s.hr_above[0] / s.hr_above[1]:.0%} of the time above the easy cap"
+                            + (" plus its tolerance" if cfg["easy"].get("cap_tolerance_bpm") else ""))
             bits += s.flags                                   # rides: which discipline rule
             verdict = {"act": "RED", "warn": "AMBER", "good": "OK", "none": "NO HR"}.get(s.status, "")
             if s.accepted:

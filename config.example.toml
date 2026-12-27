@@ -41,11 +41,13 @@ min_rep_s = 30
 
 [easy]
 hr_cap_bpm = 140            # easy runs: average HR at or below
+cap_tolerance_bpm = 0       # > 0: an average up to cap + this is amber; time above is counted from there
 max_share_above = 0.10      # and under 10 % of the time above it (from here: red)
 share_green = 0.0           # > 0: from this share up to max_share_above is amber
 
 [long_run]
 hr_cap_bpm = 140
+cap_tolerance_bpm = 0       # > 0: an average up to cap + this is amber, beyond it red
 min_minutes = 60            # the week's longest unstructured run counts as the long run from here
 
 [runs]

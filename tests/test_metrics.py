@@ -569,6 +569,22 @@ class TolerancesAndOverrides(unittest.TestCase):
         self.assertEqual((s.kind, s.within_km, s.status), ("subt", 0.0, "none"))
         self.assertIn("no intervals recorded", s.notes[0])
 
+    def test_race_mark_finds_the_race_next_to_its_warm_up(self):
+        warm, race = act(day=6, hour=8, km=1.4, minutes=8), act(day=6, hour=9, km=5, minutes=18, avg_hr=174)
+        sea = season(sessions=[S.SessionOverride(race.day, kind="race")])
+        got = M.classify([warm, race], model(warm, race), cfg(), sea)
+        self.assertEqual({s.act.id: s.kind for s in got}, {warm.id: "easy", race.id: "race"})
+
+    def test_a_coach_entry_that_fits_no_session_is_reported(self):
+        a, b = act(day=1, hour=8), act(day=1, hour=18)
+        entries = [S.SessionOverride(a.day, accept=True), S.SessionOverride(MON + timedelta(days=2), accept=True)]
+        got = M.dropped_overrides(model(a, b), cfg(), season(sessions=entries), MON, MON + timedelta(days=5))
+        self.assertEqual(len(got), 2)
+        self.assertIn("2 activities that day", got[0])
+        self.assertIn("no activity that day", got[1])
+        ok = season(sessions=[S.SessionOverride(a.day, accept=True)])
+        self.assertEqual(M.dropped_overrides(model(a), cfg(), ok, MON, MON + timedelta(days=5)), [])
+
     def test_accepted_verdict_is_green_but_still_hard(self):
         q = subt_session(1, [168, 170], hour=18)
         sea = season(sessions=[S.SessionOverride(q.day, accept=True, note="close enough")])
@@ -622,6 +638,23 @@ class ThreeLevelBands(unittest.TestCase):
         wk = M.week_summary(MON, model(run), c, season(), SUN_NIGHT)
         self.assertEqual(wk.easy.status, "warn")
         self.assertTrue(any(a.key == "easy" and a.level == "warn" for a in M.week_alerts(wk, c)))
+
+    def test_easy_run_inside_the_cap_tolerance_is_amber(self):
+        """1 bpm over the cap isn't a failure when the coach allows a range."""
+        near = act(minutes=50, avg_hr=141, ser=series((50, 141, 3.0, None)))       # cap 140
+        far = act(minutes=50, avg_hr=144, ser=series((50, 144, 3.0, None)))
+        judge = lambda a, c: M.classify([a], model(a), c, season())[0].status
+        self.assertEqual(judge(near, cfg()), "act")                                # no tolerance set: as before
+        c = cfg(easy={"cap_tolerance_bpm": 3})
+        self.assertEqual((judge(near, c), judge(far, c)), ("warn", "act"))
+        wk = M.week_summary(MON, model(near), c, season(), SUN_NIGHT)
+        self.assertEqual((wk.easy.status, wk.easy_avg_hr.status, wk.easy_share.value), ("warn", "warn", 0))
+        self.assertIn("avg 141, 0% of the time above 143", next(a.what for a in M.week_alerts(wk, c) if a.key == "easy"))
+
+    def test_long_run_cap_tolerance(self):
+        a = act(day=5, minutes=95, avg_hr=141)
+        judge = lambda c: M.classify([a], model(a), c, season())[0].status
+        self.assertEqual((judge(cfg()), judge(cfg(long_run={"cap_tolerance_bpm": 2}))), ("act", "warn"))
 
     def test_amber_nights_and_the_pre_quality_gate(self):
         c = cfg(sleep={"solid_score": 75, "solid_hours": 7.0, "amber_score": 70, "amber_hours": 6.5},

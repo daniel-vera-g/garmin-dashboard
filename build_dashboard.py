@@ -306,6 +306,12 @@ def attention(alerts: list[M.Alert]) -> str:
 # --------------------------------------------------------------------------
 # all targets
 # --------------------------------------------------------------------------
+def hr_rule(sec: dict) -> str:
+    """The colours of an average-HR line, in words."""
+    cap, top = sec["hr_cap_bpm"], M.hr_limit(sec)
+    return f"Green up to {cap}, " + (f"amber up to {top:g}, " if top > cap else "") + "red above."
+
+
 def targets(w: M.Week, cfg: dict, ts: M.Today) -> str:
     ec, bc, sc, rc, lc = cfg["easy"], cfg["bike"], cfg["sleep"], cfg["readiness"], cfg["load"]
     p0 = lambda v: f"{v:.0f}" if v is not None else ""
@@ -316,8 +322,9 @@ def targets(w: M.Week, cfg: dict, ts: M.Today) -> str:
                     f"Goal {rd.target} days, green from {need}. Amber once {need} can't be reached any more.",
                     C.pips(["done"] * int(rd.value), rd.target), prev=p0(rd.prev))]
     easy = [s for s in w.sessions if s.kind == "easy"]
-    easy_rule = (f"Every easy run has to pass both lines below: average heart rate at or under {ec['hr_cap_bpm']}, and less than "
-                 f"{ec['max_share_above']:.0%} of the time above it"
+    easy_rule = (f"Every easy run has to pass both lines below: average heart rate at or under {ec['hr_cap_bpm']}"
+                 + (f" (amber up to {M.hr_limit(ec):g})" if M.hr_limit(ec) > ec["hr_cap_bpm"] else "")
+                 + f", and less than {ec['max_share_above']:.0%} of the time above {M.hr_limit(ec):g}"
                  + (f" (amber from {ec['share_green']:.0%})" if ec.get("share_green") else "") + ". One run over turns the week red.")
     if easy:
         n_over = len(w.easy_failed)
@@ -326,10 +333,10 @@ def targets(w: M.Week, cfg: dict, ts: M.Today) -> str:
         rows_run.append(row("easy", "Easy runs", text, w.easy.status, easy_rule, C.pips([s.status for s in easy])))
         avg, share, cap = w.easy_avg_hr, w.easy_share, ec["hr_cap_bpm"]
         rows_run.append(row("easy", "Average HR", num(shown(avg.value, cap), f"max {cap}") if avg.value else num(DASH),
-                            avg.status, f"All easy runs of the week together, by time. Green up to {cap}, red above.",
+                            avg.status, f"All easy runs of the week together, by time. {hr_rule(ec)}",
                             C.gauge(avg.value, avg.zones, cap - 30, cap + 20, avg.status), cls="part"))
         top = max(ec["max_share_above"] * 4, (share.value or 0) * 1.1)
-        rows_run.append(row("easy", f"Time above {cap}",
+        rows_run.append(row("easy", f"Time above {M.hr_limit(ec):g}",
                             num(shown(share.value, ec["max_share_above"], pct=True), f"max {ec['max_share_above']:.0%}")
                             if share.value is not None else num(DASH), share.status,
                             "Catches a run where a slow end hides that the heart rate drifted up in the middle.",
@@ -338,11 +345,11 @@ def targets(w: M.Week, cfg: dict, ts: M.Today) -> str:
         rows_run.append(row("easy", "Easy runs", num(DASH, "none yet"), w.easy.status, easy_rule))
     lr, cap = w.long_run, cfg["long_run"]["hr_cap_bpm"]
     lr_rule = (f"Average heart rate of the week's longest unstructured run of {cfg['long_run']['min_minutes']} min or more. "
-               f"Green up to {cap}, red above.")
+               + hr_rule(cfg["long_run"]))
     if lr:
         hr = lr.act.avg_hr
         rows_run.append(row("long_run", "Long run", num(shown(hr, cap), f"bpm, max {cap}") if hr else num(DASH, "no heart rate"),
-                            lr.status, lr_rule, C.gauge(hr, M.cap_zones(cap, "act"), cap - 30, cap + 20, lr.status),
+                            lr.status, lr_rule, C.gauge(hr, M.hr_zones(cfg["long_run"]), cap - 30, cap + 20, lr.status),
                             note=f"{lr.act.km:.1f} km in {hmin(lr.act.duration_s)}"))
     else:
         rows_run.append(row("long_run", "Long run", num(DASH, "none yet"), "neutral", lr_rule))
@@ -452,8 +459,9 @@ def session_detail(s: M.Session, cfg: dict) -> tuple[str, str]:
         fig = f"HR {a.avg_hr:.0f}" if a.avg_hr else ""
         if s.hr_above:
             ab, tot = s.hr_above
-            fig += f", {ab / tot:.0%} above {cfg['easy']['hr_cap_bpm']}"
-            bits.append(f"{ab / 60:.0f} of {tot / 60:.0f} min above {cfg['easy']['hr_cap_bpm']} bpm ({ab / tot:.0%}).")
+            top = f"{M.hr_limit(cfg['easy']):g}"
+            fig += f", {ab / tot:.0%} of the time above {top}"
+            bits.append(f"{ab / 60:.0f} of {tot / 60:.0f} min above {top} bpm ({ab / tot:.0%}).")
     elif s.kind in ("long", "race", "test"):
         fig = f"{hmin(a.duration_s)}" + (f" h, HR {a.avg_hr:.0f}" if a.avg_hr else " h")
         if a.pace and a.sport == "run":
@@ -655,7 +663,10 @@ def season_page(m: Model, cfg: dict, season: S.Season, now: datetime) -> str:
     if nxt and nxt is not main_race:
         facts.append((countdown((nxt.date - today).days), f"until {escape(nxt.name)}"))
     if planned:
-        facts.append((f"{ran / planned:.0%}", f"of the plan run so far, {ran:.0f} of {planned:.0f} km"))
+        # what was run of what was planned, not how far into the season we are: that is the next fact
+        facts.append((f"{ran / planned:.0%}", f"of the planned km done in finished weeks, {ran:.0f} of {planned:.0f} km"))
+    if cur is not None:
+        facts.append((f"{cur + 1} of {len(starts)}", "weeks into the season"))
     here = next(((p, a, b) for p, a, b in spans if cur is not None and a <= cur <= b), None)
     if here:
         p, a, b = here
@@ -985,6 +996,8 @@ def build(cache: Path, out: Path, config: Path | None = None, now: datetime | No
     season.sessions = [dataclasses.replace(o, note="") for o in season.sessions]
     m = load_model(cache)
     ctx = header_context(season, now)
+    if dropped := M.dropped_overrides(m, cfg, season, now.date() - timedelta(days=coach.RECENT_DAYS), now.date()):
+        report = {**(report or {}), "misnamed": (report or {}).get("misnamed", []) + dropped}
     plan = f"plan {fmt_day(report['as_of'])} · " if (report or {}).get("as_of") else ""
     cu = coach_dialog(coach.needs(season, cfg, now.date(), cfg["coach"]["ahead_weeks"]),
                       coach.prompt(season, cfg, now.date(), m, repo), report)

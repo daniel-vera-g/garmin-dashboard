@@ -94,9 +94,11 @@ DEFAULTS: dict[str, Any] = {
     },
     # max_share_above: this share of the time above the cap or more is red;
     # share_green > 0 adds an amber zone from share_green up to max_share_above
-    "easy": {"hr_cap_bpm": 140, "max_share_above": 0.10, "share_green": 0.0},
+    # cap_tolerance_bpm: an average up to cap + tolerance is amber, not red; for easy runs
+    # the time above is then counted from cap + tolerance too. 0 = the cap is the limit.
+    "easy": {"hr_cap_bpm": 140, "cap_tolerance_bpm": 0, "max_share_above": 0.10, "share_green": 0.0},
     "speed": {"pace_tolerance_s": 3},   # s/km outside a [[session]] pace band that is still amber
-    "long_run": {"hr_cap_bpm": 140, "min_minutes": 60},
+    "long_run": {"hr_cap_bpm": 140, "cap_tolerance_bpm": 0, "min_minutes": 60},
     # Weekly targets get three levels: inside the tolerance green, inside the amber
     # zone amber, beyond it red. Amber zones of 0 (not set) keep everything outside
     # the tolerance amber.

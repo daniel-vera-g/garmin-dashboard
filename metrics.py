@@ -13,6 +13,7 @@ over, or once the target can no longer be reached.
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
 import statistics
@@ -80,6 +81,16 @@ def reps_for(act: Activity, lt_pace: float | None, cfg: dict) -> list[Rep]:
             near = within and lap.avg_hr > cap
         out.append(Rep(lap.n, lap.distance_m, lap.duration_s, pace, lap.avg_hr, cap, kind, within, near))
     return out
+
+
+def hr_limit(sec: dict) -> float:
+    """Where red starts for an easy or long run: the cap plus its tolerance."""
+    return sec["hr_cap_bpm"] + sec.get("cap_tolerance_bpm", 0)
+
+
+def avg_hr_status(avg: float, sec: dict) -> str:
+    """At or under the cap green, inside the tolerance amber, beyond it red."""
+    return "act" if avg > hr_limit(sec) else "warn" if avg > sec["hr_cap_bpm"] else "good"
 
 
 def time_above(series: dict[str, list] | None, cap: float) -> tuple[float, float] | None:
@@ -187,18 +198,42 @@ def _as_subt(s: Session, cfg: dict) -> None:
     s.kind, s.hr_above = "subt", None
 
 
-def _apply_override(sessions: list[Session], o: S.SessionOverride, cfg: dict) -> None:
-    """The coach's word on a session. Picks the day's run with reps (or the day's
-    only session), optionally by part of its name, then reclassifies and/or
-    accepts it. The reps and HRs stay visible; only the judgement changes."""
+def _override_target(sessions: list[Session], o: S.SessionOverride) -> Session | None:
+    """The session an override means: the day's run with reps, or the day's only
+    session, optionally by part of its name. A race or test on a day with a warm-up
+    or cool-down run is the fastest of the runs."""
     day = [s for s in sessions if s.act.day == o.date
            and (not o.name or o.name.lower() in (s.act.name or "").lower())]
     target = next((s for s in day if s.reps), day[0] if len(day) == 1 else None)
     if target is None and o.kind == "subt":        # its reps may have been dropped on pace
         target = next((s for s in day if s.act.sport == "run" and s.act.structured), None)
-    if target is None:
+    if target is None and o.kind in ("race", "test"):
+        target = min((s for s in day if s.act.sport == "run" and s.act.pace), key=lambda s: s.act.pace, default=None)
+    return target
+
+
+def dropped_overrides(model: Model, cfg: dict, season: S.Season, since: date, today: date) -> list[str]:
+    """The coach's session entries that changed nothing, and why. Without this the
+    coach thinks a session is settled while the dashboard still judges it."""
+    out = []
+    for o in season.sessions:
+        if not since <= o.date < today:              # today's session may not be synced yet
+            continue
+        wk = o.date - timedelta(days=o.date.weekday())
+        got = classify(model.in_range(wk, wk + timedelta(days=7)), model, cfg, dataclasses.replace(season, sessions=[]))
+        if _override_target(got, o) is None:
+            n = sum(s.act.day == o.date for s in got)
+            out.append(f"session {o.date}: " + (f"{n} activities that day, none clearly meant; add part of its name as name"
+                                                if n else "no activity that day"))
+    return out
+
+
+def _apply_override(sessions: list[Session], o: S.SessionOverride, cfg: dict) -> None:
+    """The coach's word on a session: reclassifies and/or accepts it. The reps and
+    HRs stay visible; only the judgement changes."""
+    s = _override_target(sessions, o)
+    if s is None:
         return
-    s = target
     s.coach = o.note
     if o.kind == "subt" and s.kind != "subt" and s.act.sport == "run":
         _as_subt(s, cfg)
@@ -269,19 +304,19 @@ def classify(acts: list[Activity], model: Model, cfg: dict, season: S.Season) ->
                     continue
             if a.id == long_id:
                 s = Session(a, "long", f"Long {a.km:.1f} km")
-                cap = cfg["long_run"]["hr_cap_bpm"]
-                s.status = "none" if a.avg_hr is None else ("act" if a.avg_hr > cap else "good")
+                s.status = "none" if a.avg_hr is None else avg_hr_status(a.avg_hr, cfg["long_run"])
                 out.append(s)
                 continue
             s = Session(a, "easy", f"{'Treadmill' if a.indoor else 'Easy'} {a.km:.1f} km")
-            s.hr_above = time_above(a.series, ec["hr_cap_bpm"])
+            s.hr_above = time_above(a.series, hr_limit(ec))
             share = s.hr_above[0] / s.hr_above[1] if s.hr_above else None
-            if a.avg_hr is None:
+            avg_st = avg_hr_status(a.avg_hr, ec) if a.avg_hr is not None else "none"
+            if avg_st == "none":
                 s.status = "none"
-            elif a.avg_hr > ec["hr_cap_bpm"] or (share is not None and share >= ec["max_share_above"]):
+            elif avg_st == "act" or (share is not None and share >= ec["max_share_above"]):
                 s.status = "act"
-            elif share is not None and ec.get("share_green") and share >= ec["share_green"]:
-                s.status = "warn"                 # inside the amber zone of time above the cap
+            elif avg_st == "warn" or (share is not None and ec.get("share_green") and share >= ec["share_green"]):
+                s.status = "warn"                 # inside the tolerance, or the amber zone of time above it
             else:
                 s.status = "good" if share is not None else "none"   # share unknown: no data, not "fine"
                 if share is None:
@@ -404,6 +439,12 @@ def cap_zones(cap: float, above: str) -> list[Zone]:
     return [(0.0, cap, "good"), (cap, math.inf, above)]
 
 
+def hr_zones(sec: dict) -> list[Zone]:
+    """Green up to the cap, amber inside its tolerance, red beyond."""
+    cap, top = sec["hr_cap_bpm"], hr_limit(sec)
+    return [z for z in ((0.0, cap, "good"), (cap, top, "warn"), (top, math.inf, "act")) if z[1] > z[0]]
+
+
 def range_zones(lo: float, hi: float) -> list[Zone]:
     """Green inside [lo, hi], amber on either side."""
     return [(0.0, lo, "warn"), (lo, hi, "good"), (hi, math.inf, "warn")]
@@ -504,8 +545,7 @@ def week_summary(week_start: date, model: Model, cfg: dict, season: S.Season,
     easy_drift = [s for s in easy if s.status == "warn"]
     easy_avg_hr = Metric(easy_hr, ec["hr_cap_bpm"],
                          "none" if easy_hr is None and easy else
-                         ("act" if easy_hr is not None and easy_hr > ec["hr_cap_bpm"]
-                          else ("good" if easy else "neutral")), zones=cap_zones(ec["hr_cap_bpm"], "act"))
+                         avg_hr_status(easy_hr, ec) if easy_hr is not None else "neutral", zones=hr_zones(ec))
     easy_share = Metric(share, ec["max_share_above"],
                         "none" if share is None and easy else
                         ("act" if share is not None and share >= ec["max_share_above"]
@@ -955,19 +995,15 @@ def week_alerts(week: Week, cfg: dict) -> list[Alert]:
             out.append(Alert(worst(*(r.pace_verdict for r in bad)),
                              f"Off pace {s.act.day:%a} — reps " + "·".join(_mmss(r.pace) for r in bad),
                              S.action(cfg, "pace"), "pace"))
-    for s in week.easy_drift:
-        share = s.hr_above[0] / s.hr_above[1] if s.hr_above else None
-        out.append(Alert("warn", f"Easy run slightly too hard {s.act.day:%a} — "
-                                 + (f"{shown(share, cfg['easy']['share_green'], pct=True)} above {cfg['easy']['hr_cap_bpm']}"
-                                    if share is not None else "HR near the cap"),
-                         S.action(cfg, "easy_drift"), "easy"))
-    for s in week.easy_failed:
-        bits = [f"avg {shown(s.act.avg_hr, cfg['easy']['hr_cap_bpm'])}"] if s.act.avg_hr else []
-        if s.hr_above:
-            share = s.hr_above[0] / s.hr_above[1]
-            bits.append(f"{shown(share, cfg['easy']['max_share_above'], pct=True)} above {cfg['easy']['hr_cap_bpm']}")
-        out.append(Alert("act", f"Easy run too hard {s.act.day:%a} — {', '.join(bits)}",
-                         S.action(cfg, "easy"), "easy"))
+    ec = cfg["easy"]
+    for lvl, text, key, runs, edge in (("warn", "Easy run slightly too hard", "easy_drift", week.easy_drift, "share_green"),
+                                       ("act", "Easy run too hard", "easy", week.easy_failed, "max_share_above")):
+        for s in runs:
+            bits = [f"avg {shown(s.act.avg_hr, ec['hr_cap_bpm'])}"] if s.act.avg_hr else []
+            if s.hr_above:
+                share = s.hr_above[0] / s.hr_above[1]
+                bits.append(f"{shown(share, ec[edge], pct=True)} of the time above {hr_limit(ec):g}")
+            out.append(Alert(lvl, f"{text} {s.act.day:%a} — {', '.join(bits)}", S.action(cfg, key), "easy"))
     if week.run_share.status == "act":
         out.append(Alert("act", f"Bike is displacing running — run share "
                                 f"{shown(week.run_share.value, cfg['bike']['min_run_share'], pct=True)}",
