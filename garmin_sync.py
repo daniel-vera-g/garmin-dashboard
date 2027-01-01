@@ -2,8 +2,8 @@
 """Pull training data from Garmin Connect into data/cache/, incrementally.
 
 Everything Garmin returns that cannot change later (a finished activity's laps,
-samples and weather; a past day's load) is fetched once and kept. Each sync only
-re-pulls today and a short recent window, so it takes seconds after the first run.
+samples and weather; a past day's load) is fetched once and kept. Empty details
+for activities under a day old are retried on the next sync while Garmin processes them.
 
 Cache layout (data/cache/):
   activities.json              {activityId: summary}     whole season once a day, else last 21 days
@@ -32,7 +32,7 @@ from __future__ import annotations
 import json
 import sys
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -391,8 +391,25 @@ def sync_lactate(c: Garmin, today: date) -> None:
     print(f"  lactate          {len(lt['speed_raw']):4d} pace points, {len(lt['power_w'])} power points")
 
 
+def _recent_activity(a: dict, now: datetime) -> bool:
+    # Prefer Garmin's GMT time: the hosted sync can run in a different time zone.
+    for key in ("start_gmt", "start_local"):
+        stamp = a.get(key)
+        if not isinstance(stamp, str):
+            continue
+        try:
+            start = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if key == "start_gmt" and start.tzinfo is None:
+            start = start.replace(tzinfo=timezone.utc)
+        return timedelta(0) <= now - start.astimezone(timezone.utc) < timedelta(days=1)
+    return False
+
+
 def sync_activity_detail(c: Garmin, acts: dict[str, dict], today: date) -> None:
     since = (today - timedelta(days=DETAIL_DAYS)).isoformat()
+    now = datetime.now(timezone.utc)
     got = {"intervals": 0, "laps": 0, "series": 0, "weather": 0}
     for a in acts.values():
         if (a.get("start_local") or "")[:10] < since:
@@ -408,9 +425,11 @@ def sync_activity_detail(c: Garmin, acts: dict[str, dict], today: date) -> None:
                 want.append("weather")
         elif t in BIKE_TYPES:
             want.append("series")
+        recent = _recent_activity(a, now)
         for kind in want:
             p = folder / f"{kind}.json"
-            if p.exists():
+            # Earlier syncs may already have cached [] (splits) or null (series/weather).
+            if p.exists() and (not recent or read_json(p, None)):
                 continue
             if kind == "intervals":
                 raw = fetch("intervals", c.get_activity_typed_splits, aid)
@@ -432,6 +451,10 @@ def sync_activity_detail(c: Garmin, acts: dict[str, dict], today: date) -> None:
                 if raw is None:
                     continue
                 obj = slim_weather(raw)
+            # Leave a pending detail uncached so the next sync gets another chance,
+            # even if it falls just outside the first 24 hours.
+            if recent and not obj:
+                continue
             write_json(p, obj)
             got[kind] += 1
     print(f"  per-activity     intervals {got['intervals']}, laps {got['laps']}, series {got['series']}, "
